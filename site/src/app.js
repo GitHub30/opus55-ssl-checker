@@ -17,7 +17,7 @@ const $ = (s) => document.getElementById(s);
 const els = {
   form: $('f'), q: $('q'), detect: $('detect'), go: $('go'), sample: $('sample'), clear: $('clear'),
   results: $('results'), status: $('status'), progress: $('progress'), filters: $('filters'),
-  sort: $('sort'), list: $('list'), recheck: $('recheck'), share: $('share'), csv: $('csv'),
+  sort: $('sort'), list: $('list'), recheck: $('recheck'), share: $('share'), exportMenu: $('export'),
   tpl: $('tpl-card'),
 };
 
@@ -351,8 +351,10 @@ function renderDetail(it, box) {
 function appendActions(it, box) {
   const recheck = el('button', { type: 'button', class: 'btn text sm', text: t('act.recheck') });
   recheck.addEventListener('click', () => { if (!it.started) checkOne(it, runId); });
+  const copy = el('button', { type: 'button', class: 'btn text sm', text: t('act.copyJson') });
+  copy.addEventListener('click', () => copyText(JSON.stringify(itemJson(it), null, 2)));
   box.append(el('div', { class: 'dactions' },
-    recheck,
+    recheck, copy,
     el('a', { href: `https://${it.host}/`, target: '_blank', rel: 'noopener noreferrer', text: t('act.open') })));
 }
 
@@ -438,28 +440,82 @@ const csvCell = (v) => {
   if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`; // CSV formula injection guard
   return `"${s.replace(/"/g, '""')}"`;
 };
-els.csv.addEventListener('click', () => {
-  const head = ['host', 'status', 'days_left', 'not_after', 'issuer', 'chrome_error', 'summary', 'source', 'domain', 'domain_expires', 'domain_days_left', 'domain_status', 'registrar'];
+const sortedItems = () => [...items.values()].sort((a, b) => a.idx - b.idx);
+
+function buildCsv() {
+  const head = ['host', 'status', 'days_left', 'not_after', 'issuer', 'chrome_error', 'summary', 'source', 'domain', 'domain_expires', 'domain_days_left', 'domain_status', 'registrar', 'details'];
   const rows = [head.map(csvCell).join(',')];
-  for (const it of [...items.values()].sort((a, b) => a.idx - b.idx)) {
+  for (const it of sortedItems()) {
     const leaf = it.data?.chain?.[0];
     rows.push([
       it.host, levelOf(it), it.dx?.days ?? '', leaf?.notAfter || '', leaf?.issuer?.O || leaf?.issuer?.CN || '',
       it.dx?.chromeError || '', it.error || (it.dx ? t(it.dx.headline) : ''), leaf?.fromCT ? 'ct' : (leaf ? 'tls' : ''),
       it.data?.domain?.domain || '', it.data?.domain?.expires || '', it.dx?.domainDays ?? '', (it.data?.domain?.statuses || []).join(' '), it.data?.domain?.registrar || '',
+      (it.dx?.checks || []).filter((c) => c.level !== 'ok').map((c) => `[${c.level}] ${checkText(c)}`).join(' / '),
     ].map(csvCell).join(','));
   }
-  const blob = new Blob(['﻿' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' });
-  const a = el('a', { href: URL.createObjectURL(blob), download: `ssl-check-${new Date().toISOString().slice(0, 10)}.csv` });
+  return rows.join('\r\n');
+}
+
+/** One result as a self-contained JSON object: verdict, readable checks, and the raw API data. */
+function itemJson(it) {
+  const leaf = it.data?.chain?.[0];
+  const dom = it.data?.domain;
+  return {
+    host: it.host,
+    status: levelOf(it),
+    verdict: it.error || (it.dx ? t(it.dx.headline) : null),
+    chromeError: it.dx?.chromeError || null,
+    certificate: leaf ? {
+      daysLeft: it.dx?.days ?? null, notBefore: leaf.notBefore, notAfter: leaf.notAfter,
+      subject: leaf.subjectString, issuer: leaf.issuerString, sans: leaf.sans, estimatedFromCT: !!leaf.fromCT,
+    } : null,
+    domain: dom ? {
+      name: dom.domain, registered: dom.registered, registrar: dom.registrar || null, expires: dom.expires || null,
+      daysLeft: it.dx?.domainDays ?? null, statuses: dom.statuses || [], source: dom.source || null,
+    } : null,
+    checks: (it.dx?.checks || []).map((c) => ({ id: c.id, level: c.level, message: checkText(c) })),
+    raw: it.data || null,
+  };
+}
+
+function buildJson() {
+  return JSON.stringify({
+    tool: 'SSL Checker',
+    generatedAt: new Date().toISOString(),
+    shareUrl: shareUrl([...items.keys()]),
+    results: sortedItems().map(itemJson),
+  }, null, 2);
+}
+
+function download(text, type, ext) {
+  const blob = new Blob([ext === 'csv' ? '\ufeff' + text : text], { type });
+  const a = el('a', { href: URL.createObjectURL(blob), download: `ssl-check-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '')}.${ext}` });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast(t('act.copied')); } catch {
+    const ta = el('textarea', { style: 'position:fixed;opacity:0' }); ta.value = text; document.body.append(ta); ta.select();
+    try { document.execCommand('copy'); toast(t('act.copied')); } finally { ta.remove(); }
+  }
+}
+
+els.exportMenu.addEventListener('click', (e) => {
+  const act = e.target.closest('button[data-act]')?.dataset.act;
+  if (!act) return;
+  els.exportMenu.open = false;
+  if (act === 'csv-dl') download(buildCsv(), 'text/csv;charset=utf-8', 'csv');
+  else if (act === 'json-dl') download(buildJson(), 'application/json', 'json');
+  else if (act === 'csv-copy') copyText(buildCsv());
+  else if (act === 'json-copy') copyText(buildJson());
 });
 
 // ---------- language menu: close on outside click / Escape ----------
-const langMenu = document.querySelector('.langmenu');
-if (langMenu) {
-  document.addEventListener('click', (e) => { if (langMenu.open && !langMenu.contains(e.target)) langMenu.open = false; });
-  langMenu.addEventListener('keydown', (e) => { if (e.key === 'Escape' && langMenu.open) { langMenu.open = false; langMenu.querySelector('summary').focus(); } });
+for (const menu of document.querySelectorAll('.langmenu, .xmenu')) {
+  document.addEventListener('click', (e) => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
+  menu.addEventListener('keydown', (e) => { if (e.key === 'Escape' && menu.open) { menu.open = false; menu.querySelector('summary').focus(); } });
 }
 
 // ---------- boot ----------

@@ -122,3 +122,11 @@ test('CRL parsing compares only revoked serials and issuer', async () => {
   assert.equal(safeFetchUrl('http://ocsp.example.com/x'), 'http://ocsp.example.com/x');
   for (const u of ['ldap://x/y', 'http://x.com:8080/', 'http://10.0.0.1/', 'http://u:p@x.com/', 'file:///etc']) assert.equal(safeFetchUrl(u), null, u);
 });
+
+test('CA URL allowlist', async () => {
+  const { isCaUrl } = await import('../src/check.js');
+  assert.ok(isCaUrl('http://r10.c.lencr.org/'));
+  assert.ok(isCaUrl('http://ocsp.digicert.com'));
+  assert.ok(!isCaUrl('http://evil-lencr.org/'));
+  assert.ok(!isCaUrl('http://lencr.org.evil.com/'));
+});

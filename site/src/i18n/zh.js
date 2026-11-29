@@ -213,5 +213,14 @@ export default {
   "d.nsRegistry": "域名服务器（注册局）",
   "d.nsDns": "NS 记录（DNS）",
   "d.source": "信息来源",
-  "d.dnssec": "DNSSEC"
+  "d.dnssec": "DNSSEC",
+  "act.export": "导出",
+  "act.csvDownload": "下载 CSV",
+  "act.jsonDownload": "下载 JSON",
+  "act.csvCopy": "复制 CSV",
+  "act.jsonCopy": "复制 JSON",
+  "act.copyJson": "复制 JSON",
+  "http.timeout": "HTTPS 请求重试后仍然超时。可能是服务器响应慢，或检测服务器的网络路径不稳定；重新检测可能得到不同结果。",
+  "http.neterr": "HTTPS 请求重试后仍出现连接错误。可能是服务器临时故障，或检测服务器的网络路径不稳定。",
+  "v.httpunknown": "无法确认 HTTPS 响应（可能是临时网络错误）"
 };

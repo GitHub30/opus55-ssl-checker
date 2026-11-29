@@ -91,7 +91,15 @@
         </label>
         <button type="button" class="btn text sm" id="recheck">{{act.recheck}}</button>
         <button type="button" class="btn text sm" id="share">{{act.share}}</button>
-        <button type="button" class="btn text sm" id="csv">{{act.csv}}</button>
+        <details class="xmenu" id="export">
+          <summary class="btn text sm"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M5 20h14v-2H5v2zM12 4l-5 5h3v6h4V9h3l-5-5z" transform="rotate(180 12 12)"/></svg>{{act.export}}</summary>
+          <ul>
+            <li><button type="button" data-act="csv-dl">{{act.csvDownload}}</button></li>
+            <li><button type="button" data-act="json-dl">{{act.jsonDownload}}</button></li>
+            <li><button type="button" data-act="csv-copy">{{act.csvCopy}}</button></li>
+            <li><button type="button" data-act="json-copy">{{act.jsonCopy}}</button></li>
+          </ul>
+        </details>
       </div>
     </div>
     <ul id="list" class="list"></ul>

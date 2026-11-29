@@ -213,5 +213,14 @@ export default {
   "d.nsRegistry": "Máy chủ tên (cơ quan quản lý)",
   "d.nsDns": "Bản ghi NS (DNS)",
   "d.source": "Nguồn",
-  "d.dnssec": "DNSSEC"
+  "d.dnssec": "DNSSEC",
+  "act.export": "Xuất",
+  "act.csvDownload": "Tải CSV",
+  "act.jsonDownload": "Tải JSON",
+  "act.csvCopy": "Sao chép CSV",
+  "act.jsonCopy": "Sao chép JSON",
+  "act.copyJson": "Sao chép JSON",
+  "http.timeout": "Yêu cầu HTTPS vẫn hết thời gian chờ sau khi thử lại. Máy chủ có thể phản hồi chậm hoặc đường mạng từ máy kiểm tra không ổn định; kiểm tra lại có thể cho kết quả khác.",
+  "http.neterr": "Yêu cầu HTTPS vẫn lỗi kết nối sau khi thử lại. Có thể do sự cố tạm thời của máy chủ hoặc đường mạng từ máy kiểm tra không ổn định.",
+  "v.httpunknown": "Không xác nhận được phản hồi HTTPS (có thể do lỗi mạng tạm thời)"
 };

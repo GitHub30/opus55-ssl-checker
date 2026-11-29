@@ -39,11 +39,11 @@ export async function resolveDns(host) {
 }
 
 /** Fetch with the Workers runtime's own certificate verification = "would a strict client trust this?" */
-export async function httpsProbe(host, port) {
+export async function httpsProbe(host, port, timeoutMs = 8000) {
   const t0 = Date.now();
   const url = `https://${host}${port === 443 ? '' : `:${port}`}/`;
   try {
-    const r = await fetch(url, { redirect: 'manual', headers: { 'user-agent': UA }, signal: AbortSignal.timeout(8000) });
+    const r = await fetch(url, { redirect: 'manual', headers: { 'user-agent': UA }, signal: AbortSignal.timeout(timeoutMs) });
     r.body?.cancel().catch(() => {});
     const server = r.headers.get('server');
     const out = {
@@ -60,9 +60,24 @@ export async function httpsProbe(host, port) {
     else if (r.status >= 520 && r.status <= 530 && /cloudflare/i.test(server || '')) { out.ok = false; out.error = `cloudflare_${r.status}`; }
     return out;
   } catch (e) {
-    return { ok: false, error: 'request_failed', ms: Date.now() - t0 };
+    // Certificate problems come back as 525/526 responses, so a thrown error here is network-level.
+    const timeout = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
+    return { ok: false, error: timeout ? 'timeout' : 'request_failed', ms: Date.now() - t0 };
   }
 }
+
+/** Network-level failures (long-haul paths from distant Cloudflare colos) are retried once. */
+async function httpsProbeWithRetry(host, port) {
+  const first = await httpsProbe(host, port, 8000);
+  if (first.ok !== false || !['timeout', 'request_failed'].includes(first.error)) return { ...first, attempts: 1 };
+  const second = await httpsProbe(host, port, 12000);
+  return { ...second, attempts: 2, firstError: first.error };
+}
+
+// Revocation / AIA hosts of public CAs. Used only when the HTTPS probe failed for network reasons,
+// so we can still check revocation without letting arbitrary certificates choose what we fetch.
+const CA_HOSTS = /(^|\.)(lencr\.org|letsencrypt\.org|digicert\.com|digicert\.cn|sectigo\.com|comodoca\.com|usertrust\.com|globalsign\.(com|net)|godaddy\.com|starfieldtech\.com|amazontrust\.com|pki\.goog|entrust\.net|identrust\.com|ssl\.com|certum\.pl|buypass\.(com|no)|harica\.gr|microsoft\.com|apple\.com|quovadisglobal\.com|cybertrust\.ne\.jp|secomtrust\.net|jprs\.jp|actalis\.it|telesec\.de|swisssign\.net|trustwave\.com|geotrust\.com|thawte\.com|rapidssl\.com|zerossl\.com|e-tugra\.com|wosign\.com|certigna\.fr)$/i;
+export const isCaUrl = (u) => { try { return CA_HOSTS.test(new URL(u).hostname); } catch { return false; } };
 
 export async function httpProbe(host) {
   try {
@@ -199,7 +214,7 @@ export async function checkHost({ host, port, isIp }, { connect }) {
 
   const [probe, https, http] = await Promise.all([
     probeWithRetry(connect, host, port, isIp),
-    isIp ? Promise.resolve({ ok: null, skipped: true }) : httpsProbe(host, port),
+    isIp ? Promise.resolve({ ok: null, skipped: true }) : httpsProbeWithRetry(host, port),
     port === 443 && !isIp ? httpProbe(host) : Promise.resolve(null),
   ]);
   result.https = https;
@@ -246,16 +261,18 @@ export async function checkHost({ host, port, isIp }, { connect }) {
 
   // Only contact URLs embedded in the certificate when a strict TLS client already trusts it, so a
   // forged certificate cannot turn this API into a request proxy.
-  const trusted = https.ok === true;
   const selfSigned = leaf.selfIssued && chain.length === 1;
+  const transient = https.ok === false && ['timeout', 'request_failed'].includes(https.error);
+  const trusted = https.ok === true;
+  const mayFetch = (u) => !!u && (trusted || (transient && !selfSigned && isCaUrl(u)));
 
   // Complete = the leaf's issuer was served (the most common real-world misconfiguration is a missing intermediate).
   let issuer = chain.slice(1).find((c) => bytesEqual(leaf._issuerDer, c._subjectDer)) || null;
   let complete = selfSigned ? null : !!issuer;
   let missingIssuer = null;
-  if (!issuer && !selfSigned && trusted) {
+  if (!issuer && !selfSigned) {
     const url = firstHttp(leaf.caIssuers);
-    const fetched = url ? await fetchCaIssuer(url) : null;
+    const fetched = mayFetch(url) ? await fetchCaIssuer(url) : null;
     if (fetched && bytesEqual(fetched._subjectDer, leaf._issuerDer)) {
       issuer = fetched;
       if (fetched.selfIssued) complete = true; // leaf issued directly by a root
@@ -269,13 +286,13 @@ export async function checkHost({ host, port, isIp }, { connect }) {
   if (probe.staple) {
     try { revocation.staple = parseOcspResponse(probe.staple, leaf, hashes); } catch { revocation.staple = { status: 'error', detail: 'unparseable staple' }; }
   }
-  if (trusted) {
+  {
     const ocspUrl = firstHttp(leaf.ocsp);
-    if (ocspUrl && issuer) {
+    if (mayFetch(ocspUrl) && issuer) {
       try { revocation.ocsp = await queryOcsp(ocspUrl, leaf, issuer); } catch { revocation.ocsp = { status: 'error', detail: 'responder unavailable' }; }
     }
     const crlUrl = firstHttp(leaf.crl);
-    if ((!revocation.ocsp || revocation.ocsp.status === 'error') && crlUrl) {
+    if ((!revocation.ocsp || revocation.ocsp.status === 'error') && mayFetch(crlUrl)) {
       try { revocation.crl = await queryCrl(crlUrl, leaf); } catch { revocation.crl = { status: 'error', detail: 'CRL unavailable' }; }
     }
   }

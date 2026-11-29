@@ -213,5 +213,14 @@ export default {
   "d.nsRegistry": "Nameservers (registry)",
   "d.nsDns": "NS records (DNS)",
   "d.source": "Source",
-  "d.dnssec": "DNSSEC"
+  "d.dnssec": "DNSSEC",
+  "act.export": "Export",
+  "act.csvDownload": "Download CSV",
+  "act.jsonDownload": "Download JSON",
+  "act.csvCopy": "Copy CSV",
+  "act.jsonCopy": "Copy JSON",
+  "act.copyJson": "Copy JSON",
+  "http.timeout": "The HTTPS request timed out even after a retry. The server may be slow, or the network path from the checker may be unstable; a re-check can give a different result.",
+  "http.neterr": "The HTTPS request failed with a connection error even after a retry. This may be a temporary server problem or an unstable path from the checker.",
+  "v.httpunknown": "Could not confirm the HTTPS response (possibly a temporary network error)"
 };

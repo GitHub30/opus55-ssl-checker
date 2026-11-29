@@ -213,5 +213,14 @@ export default {
   "d.nsRegistry": "ネームサーバー(レジストリ)",
   "d.nsDns": "NSレコード(DNS)",
   "d.source": "情報源",
-  "d.dnssec": "DNSSEC"
+  "d.dnssec": "DNSSEC",
+  "act.export": "エクスポート",
+  "act.csvDownload": "CSVをダウンロード",
+  "act.jsonDownload": "JSONをダウンロード",
+  "act.csvCopy": "CSVをコピー",
+  "act.jsonCopy": "JSONをコピー",
+  "act.copyJson": "JSONをコピー",
+  "http.timeout": "HTTPSリクエストが再試行してもタイムアウトしました。サーバーの応答が遅いか、検査サーバーからの経路が不安定な可能性があります。再チェックで結果が変わることがあります。",
+  "http.neterr": "HTTPSリクエストが再試行しても接続エラーになりました。サーバー側の一時的な問題か、検査サーバーからの経路が不安定な可能性があります。",
+  "v.httpunknown": "HTTPS応答を確認できませんでした(一時的な通信エラーの可能性)"
 };

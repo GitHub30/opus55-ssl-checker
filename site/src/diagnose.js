@@ -140,10 +140,10 @@ export function diagnose(r, now = Date.now()) {
   } else if (https.ok === false && /^cloudflare_5\d\d$/.test(https.error || '')) {
     add('http', 'error', 'http.cf', { status: https.status });
     fail(null, 'v.cf');
-  } else if (https.ok === false && https.error === 'request_failed' && !hardFail) {
-    // Our raw probe looked fine (or could not run), but a real HTTPS request failed.
-    add('http', tls.ok ? 'warn' : 'error', 'http.fail', { detail: 'request failed' });
-    if (!tls.ok) fail('ERR_CONNECTION_FAILED', 'v.connect');
+  } else if (https.ok === false && ['request_failed', 'timeout'].includes(https.error) && !hardFail) {
+    // Our raw probe looked fine (or could not run), but a real HTTPS request failed (after one retry).
+    add('http', tls.ok ? 'warn' : 'error', https.error === 'timeout' ? 'http.timeout' : 'http.neterr');
+    if (!tls.ok) fail(https.error === 'timeout' ? 'ERR_CONNECTION_TIMED_OUT' : 'ERR_CONNECTION_FAILED', https.error === 'timeout' ? 'v.timeout' : 'v.connect');
   }
   if (r.http && r.http.ok && !r.http.redirectsToHttps && !hardFail) add('redir', 'info', 'redir.none');
   if (httpsWorks && !https.hsts && !hardFail && https.status < 400) add('hsts', 'info', 'hsts.none');
@@ -207,6 +207,7 @@ export function diagnose(r, now = Date.now()) {
       const warns = checks.filter((c) => c.level === 'warn');
       if (level === 'warn' && warns.every((c) => c.id === 'exp' || c.id === 'domexp') && warns.some((c) => c.id === 'exp')) headline = 'v.soon';
       else if (level === 'warn' && warns.every((c) => c.id === 'domexp')) headline = 'v.domsoon';
+      else if (level === 'warn' && warns.every((c) => c.id === 'http' && (c.key === 'http.timeout' || c.key === 'http.neterr'))) headline = 'v.httpunknown';
       else if (level === 'warn' && warns.some((c) => c.id === 'cert')) headline = 'v.partial';
       else if (level === 'warn' && warns.some((c) => c.id === 'chain')) headline = 'v.chain';
       else if (level === 'warn') headline = 'v.warn';

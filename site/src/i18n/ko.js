@@ -213,5 +213,14 @@ export default {
   "d.nsRegistry": "네임서버 (레지스트리)",
   "d.nsDns": "NS 레코드 (DNS)",
   "d.source": "정보 출처",
-  "d.dnssec": "DNSSEC"
+  "d.dnssec": "DNSSEC",
+  "act.export": "내보내기",
+  "act.csvDownload": "CSV 다운로드",
+  "act.jsonDownload": "JSON 다운로드",
+  "act.csvCopy": "CSV 복사",
+  "act.jsonCopy": "JSON 복사",
+  "act.copyJson": "JSON 복사",
+  "http.timeout": "HTTPS 요청이 재시도 후에도 시간 초과되었습니다. 서버 응답이 느리거나 검사 서버의 네트워크 경로가 불안정할 수 있으며, 다시 검사하면 결과가 달라질 수 있습니다.",
+  "http.neterr": "HTTPS 요청이 재시도 후에도 연결 오류가 발생했습니다. 서버의 일시적인 문제이거나 검사 서버의 네트워크 경로가 불안정할 수 있습니다.",
+  "v.httpunknown": "HTTPS 응답을 확인할 수 없었습니다 (일시적인 네트워크 오류일 수 있음)"
 };
