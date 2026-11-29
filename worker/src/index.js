@@ -50,7 +50,7 @@ export default {
       let ip = req.headers.get('cf-connecting-ip') || 'anon';
       if (ip.includes(':')) ip = ip.split(':').slice(0, 4).join(':') + '::/64'; // IPv6 clients rotate within a /64
       try {
-        const { success } = await env.RL.limit({ key: ip });
+        const { success } = await env.RL.limit({ key: `${ip}|${url.pathname}` }); // /check and /mail limited separately
         if (!success) return json(req, 429, { error: 'rate_limited' }, { 'retry-after': '60' });
       } catch { /* limiter unavailable: fail open */ }
     }
@@ -60,7 +60,7 @@ export default {
       const selectors = (url.searchParams.get('selector') || '').toLowerCase().split(',').map((x) => x.trim())
         .filter((x) => /^[a-z0-9](?:[a-z0-9_-]{0,62})(?:\.[a-z0-9_-]{1,63}){0,2}$/.test(x)).slice(0, 3);
       try {
-        return json(req, 200, await checkMail(target.host, { selectors }));
+        return json(req, 200, await checkMail(target.host, { selectors, connect }));
       } catch (e) {
         return json(req, 500, { error: 'internal' });
       }

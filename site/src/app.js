@@ -122,6 +122,7 @@ async function run(hostsOverride) {
   const signal = runCtrl.signal;
   running = true;
   els.recheck.disabled = true;
+  mailCache = new Map();
   items = new Map();
   els.list.textContent = '';
   els.results.hidden = false;
@@ -156,18 +157,31 @@ async function run(hostsOverride) {
 const mailEnabled = () => els.mailOpt && els.mailOpt.checked;
 const isIpHost = (h) => /^\d+\.\d+\.\d+\.\d+(:\d+)?$/.test(h);
 
-async function checkMailFor(it, my, signal, selector = '') {
+// Same rule as the API (worker/src/index.js): DNS labels, at most 3.
+const SELECTOR_RE = /^[a-z0-9](?:[a-z0-9_-]{0,62})(?:\.[a-z0-9_-]{1,63}){0,2}$/;
+let mailCache = new Map(); // per run: "example.com" → Promise (www.example.com and example.com share one request)
+
+async function checkMailFor(it, my, signal, selector) {
   const host = it.host.replace(/:\d+$/, '');
   if (isIpHost(host)) { it.mail = null; renderMail(it); return; }
-  it.mail = { state: 'loading', selector };
+  if (selector !== undefined) it.mailSelector = selector;
+  const sel = it.mailSelector || '';
+  const token = (it.mailToken || 0) + 1;
+  it.mailToken = token;
+  it.mail = { state: 'loading', selector: sel };
   renderMail(it);
+  const key = sel ? null : host.replace(/^www\./, '');
   try {
-    const q = `/mail?domain=${encodeURIComponent(host)}${selector ? `&selector=${encodeURIComponent(selector)}` : ''}`;
-    const data = await fetchApi(q, my, signal);
-    if (my !== runId || !data) return;
-    it.mail = { state: 'done', data, dx: diagnoseMail(data), selector };
+    let p = key && mailCache.get(key);
+    if (!p) {
+      p = fetchApi(`/mail?domain=${encodeURIComponent(host)}${sel ? `&selector=${encodeURIComponent(sel)}` : ''}`, my, signal);
+      if (key) { mailCache.set(key, p); p.catch(() => mailCache.delete(key)); }
+    }
+    const data = await p;
+    if (my !== runId || token !== it.mailToken || !data) return;
+    it.mail = { state: 'done', data, dx: diagnoseMail(data), selector: sel };
   } catch (e) {
-    if (my !== runId) return;
+    if (my !== runId || token !== it.mailToken) return;
     it.mail = { state: 'error', error: e.message };
   }
   renderMail(it);
@@ -421,7 +435,13 @@ function appendMail(it, box) {
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const v = input.value.trim().toLowerCase();
-      if (/^[a-z0-9][a-z0-9._-]{0,62}$/.test(v)) checkMailFor(it, runId, runCtrl ? runCtrl.signal : new AbortController().signal, v);
+      if (SELECTOR_RE.test(v)) {
+        checkMailFor(it, runId, runCtrl ? runCtrl.signal : new AbortController().signal, v);
+      } else {
+        input.setCustomValidity('a-z 0-9 . _ -');
+        input.reportValidity();
+        setTimeout(() => input.setCustomValidity(''), 2000);
+      }
     });
     sec.append(form);
   }

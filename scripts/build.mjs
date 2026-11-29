@@ -186,7 +186,7 @@ ${LANGS.map((x) => `- [SSL Checker (${x.name})](${pageUrl(x)})`).join('\n')}
 - \`GET ${API_ORIGIN}/check?host=example.com\` (optional \`:port\`, e.g. \`example.com:8443\`)
 - Returns: domain {domain,source,registered,registrar,created,expires,statuses,nameservers,dnssec}, delegation {registryNs,dnsNs,nsMatch,servers[{name,ips,status,aa,serial}]}, dns {ok,status,a,aaaa,cname,ad,dnssecBroken}, tls {ok,version,cipher,code,error}, chain[] {subject,issuer,notBefore,notAfter,sans,serial,sha256,keyType,keyBits,sigAlg,hostMatch}, chainInfo {complete,ordered}, revocation {staple,ocsp,crl}, https {ok,status,error,hsts}, http {redirectsToHttps}.
 - \`GET ${API_ORIGIN}/mail?domain=example.com\` (optional \`&selector=s1,s2\` for custom DKIM selectors) returns mx, spf, dkim, dmarc, mtaSts, tlsRpt, bimi. SMTP on port 25 is not tested (Cloudflare Workers cannot connect to port 25).
-- Rate limit: 120 requests per minute per IP.
+- Rate limit: 60 requests per minute per IP for each endpoint.
 
 ## Checks and the Chrome error each one explains
 - Domain registration via RDAP (WHOIS fallback, incl. JPRS for .jp): registered / expired / serverHold / clientHold / redemptionPeriod / pendingDelete, registrar and expiry date → ERR_NAME_NOT_RESOLVED
