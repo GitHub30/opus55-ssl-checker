@@ -1,14 +1,18 @@
 import { parseInput } from './parse.js';
 import { diagnose, WARN_DAYS, CRIT_DAYS, DAY } from './diagnose.js';
-import { makeT } from './i18n.js';
+import DICT from 'virtual:dict'; // resolved at build time to ./i18n/<lang>.js (one language per bundle)
 
 const API = 'https://ssl-checker-api.6u.workers.dev';
 const CONCURRENCY = 4;
 const STORE_KEY = 'sslchk:q';
 const SAMPLE = 'www.digicert.com\ngithub.com\nexpired.badssl.com\nwrong.host.badssl.com\nincomplete-chain.badssl.com\nrevoked.badssl.com\nself-signed.badssl.com';
 
-const lang = document.documentElement.lang === 'en' ? 'en' : 'ja';
-const t = makeT(lang);
+const LOCALE = document.documentElement.dataset.locale || 'ja-JP';
+const t = (key, params) => {
+  let s = DICT[key] ?? key;
+  if (params) s = s.replace(/\{(\w+)\}/g, (_, k) => (params[k] ?? ''));
+  return s;
+};
 const $ = (s) => document.getElementById(s);
 const els = {
   form: $('f'), q: $('q'), detect: $('detect'), go: $('go'), sample: $('sample'), clear: $('clear'),
@@ -43,9 +47,9 @@ function el(tag, attrs, ...kids) {
 
 const fmtDate = (iso) => {
   const d = new Date(iso);
-  return Number.isNaN(+d) ? '-' : d.toLocaleDateString(lang === 'ja' ? 'ja-JP' : 'en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+  return Number.isNaN(+d) ? '-' : d.toLocaleDateString(LOCALE, { year: 'numeric', month: 'short', day: 'numeric' });
 };
-const fmtDateTime = (iso) => new Date(iso).toLocaleString(lang === 'ja' ? 'ja-JP' : 'en-US');
+const fmtDateTime = (iso) => new Date(iso).toLocaleString(LOCALE);
 
 // ---------- input ----------
 function updateDetect() {
@@ -393,8 +397,8 @@ function shareUrl(hosts) {
 }
 function updateUrl(hosts) {
   try { history.replaceState(null, '', shareUrl(hosts)); } catch { /* ignore */ }
-  const lang = document.querySelector('.lang');
-  if (lang) { const u = new URL(lang.href); u.search = new URL(shareUrl(hosts)).search; lang.href = u.toString(); }
+  const search = new URL(shareUrl(hosts)).search;
+  for (const a of document.querySelectorAll('.langmenu a')) { const u = new URL(a.href); u.search = search; a.href = u.toString(); }
 }
 
 els.share.addEventListener('click', async () => {
@@ -425,6 +429,13 @@ els.csv.addEventListener('click', () => {
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
+
+// ---------- language menu: close on outside click / Escape ----------
+const langMenu = document.querySelector('.langmenu');
+if (langMenu) {
+  document.addEventListener('click', (e) => { if (langMenu.open && !langMenu.contains(e.target)) langMenu.open = false; });
+  langMenu.addEventListener('keydown', (e) => { if (e.key === 'Escape' && langMenu.open) { langMenu.open = false; langMenu.querySelector('summary').focus(); } });
+}
 
 // ---------- boot ----------
 (function boot() {

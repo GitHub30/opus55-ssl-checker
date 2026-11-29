@@ -1,6 +1,7 @@
 // Offline-capable app shell. API calls are never cached.
 const VERSION = '__VERSION__';
 const CACHE = `sslchk-${VERSION}`;
+const LANG_DIRS = __LANG_DIRS__; // e.g. ["en/","zh/","ko/","vi/"]
 const SHELL = ['./', './en/', './__APPJS__', './manifest.webmanifest', './en/manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -23,7 +24,8 @@ self.addEventListener('fetch', (e) => {
     // Network first so updates show up immediately; only the two app pages are cached as the offline shell.
     const scope = new URL(self.registration.scope);
     const rel = url.pathname.slice(scope.pathname.length);
-    const shellKey = rel === '' || rel === 'index.html' ? './' : (rel === 'en/' || rel === 'en/index.html' ? './en/' : null);
+    const dir = rel === '' || rel === 'index.html' ? '' : LANG_DIRS.find((d) => rel === d || rel === `${d}index.html`);
+    const shellKey = dir === undefined ? null : `./${dir}`;
     e.respondWith(fetch(req).then((res) => {
       if (shellKey && res.ok && (res.headers.get('content-type') || '').includes('text/html')) {
         const copy = res.clone();

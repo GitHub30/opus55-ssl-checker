@@ -28,8 +28,15 @@ code{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;backgrou
 
 .top{display:flex;align-items:center;justify-content:space-between;max-width:880px;margin:0 auto;padding:12px 16px}
 .brand{display:flex;align-items:center;gap:10px;color:var(--tx);text-decoration:none;font-weight:600;font-size:20px;min-height:48px}
-.lang{display:inline-flex;align-items:center;min-height:48px;padding:0 14px;border-radius:24px;color:var(--pr);text-decoration:none;font-weight:500}
-.lang:hover{background:var(--sf2)}
+.langmenu{position:relative}
+.langmenu summary{display:inline-flex;align-items:center;gap:6px;min-height:48px;padding:0 12px 0 14px;border-radius:24px;color:var(--pr);font-weight:500;cursor:pointer;list-style:none;user-select:none}
+.langmenu summary::-webkit-details-marker{display:none}
+.langmenu summary:hover,.langmenu[open] summary{background:var(--sf2)}
+.langmenu ul{position:absolute;right:0;top:calc(100% + 4px);z-index:20;min-width:180px;margin:0;padding:6px;list-style:none;background:var(--sf);border:1px solid var(--ol2);border-radius:16px;box-shadow:0 4px 16px rgba(0,0,0,.18)}
+.langmenu a{display:flex;align-items:center;justify-content:space-between;min-height:44px;padding:0 14px;border-radius:10px;color:var(--tx);text-decoration:none}
+.langmenu a:hover,.langmenu a:focus-visible{background:var(--sf2)}
+.langmenu a[aria-current=page]{color:var(--pr);font-weight:600}
+.langmenu a[aria-current=page]::after{content:"✓"}
 
 main{max-width:880px;margin:0 auto;padding:0 16px 24px}
 .hero{padding:8px 4px 16px}

@@ -104,9 +104,16 @@ const sanMatches = (names, host) => names.some((n) => {
 
 /** Certificate Transparency fallback when we cannot open a raw TCP socket (e.g. hosts behind Cloudflare). */
 export async function ctLookup(host) {
+  const direct = await ctLookupOne(host, host);
+  if (direct) return direct;
+  const parent = host.split('.').slice(1).join('.');
+  return parent.includes('.') ? ctLookupOne(host, parent) : null; // wildcard certs are logged under the parent name
+}
+
+async function ctLookupOne(host, query) {
   // Cert Spotter: fast, lists unexpired issuances.
   try {
-    const r = await fetch(`https://api.certspotter.com/v1/issuances?domain=${encodeURIComponent(host)}&expand=dns_names&expand=issuer`, {
+    const r = await fetch(`https://api.certspotter.com/v1/issuances?domain=${encodeURIComponent(query)}&expand=dns_names&expand=issuer`, {
       headers: { 'user-agent': UA }, signal: AbortSignal.timeout(5000),
     });
     if (r.ok) {
@@ -134,7 +141,7 @@ export async function ctLookup(host) {
     }
   } catch { /* fall through */ }
   try {
-    const r = await fetch(`https://crt.sh/?q=${encodeURIComponent(host)}&output=json&exclude=expired&deduplicate=Y`, {
+    const r = await fetch(`https://crt.sh/?q=${encodeURIComponent(query)}&output=json&exclude=expired&deduplicate=Y`, {
       headers: { 'user-agent': UA }, signal: AbortSignal.timeout(6000),
     });
     if (!r.ok) return null;
@@ -161,6 +168,23 @@ export async function ctLookup(host) {
   } catch { return null; }
 }
 
+const TRANSIENT = new Set(['timeout', 'closed', 'connect', 'error']);
+
+/** Raw TLS probe with one retry: long-haul connections from distant Cloudflare colos occasionally time out or drop. */
+async function probeWithRetry(connect, host, port, isIp) {
+  let last;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = await probeTls(connect, host, port, { sni: isIp ? null : host, timeoutMs: attempt ? 10000 : 8000 });
+      return { ok: true, attempts: attempt + 1, ...r };
+    } catch (e) {
+      last = e instanceof TlsProbeError ? { ok: false, code: e.code, error: e.message } : { ok: false, code: 'error', error: 'TLS probe failed' };
+      if (!TRANSIENT.has(last.code)) break;
+    }
+  }
+  return last;
+}
+
 export async function checkHost({ host, port, isIp }, { connect }) {
   const started = Date.now();
   const result = { host, port, checkedAt: new Date().toISOString() };
@@ -172,8 +196,7 @@ export async function checkHost({ host, port, isIp }, { connect }) {
   }
 
   const [probe, https, http] = await Promise.all([
-    probeTls(connect, host, port, { sni: isIp ? null : host }).then((r) => ({ ok: true, ...r }), (e) => (
-      e instanceof TlsProbeError ? { ok: false, code: e.code, error: e.message } : { ok: false, code: 'error', error: 'TLS probe failed' })),
+    probeWithRetry(connect, host, port, isIp),
     isIp ? Promise.resolve({ ok: null, skipped: true }) : httpsProbe(host, port),
     port === 443 && !isIp ? httpProbe(host) : Promise.resolve(null),
   ]);
@@ -184,7 +207,7 @@ export async function checkHost({ host, port, isIp }, { connect }) {
     const ips = [...(result.dns.a || []), ...(result.dns.aaaa || [])];
     const cfProxied = probe.code === 'cf_blocked' && ips.some(isCloudflareIp);
     if (probe.code === 'cf_blocked' && !cfProxied) { probe.code = 'blocked'; probe.error = 'This address cannot be checked'; }
-    result.tls = { ok: false, code: probe.code, error: probe.error, cfProxied };
+    result.tls = { ok: false, code: probe.code, error: probe.error, cfProxied, tls13Only: probe.code === 'alert_protocol_version' };
     // Hosts behind Cloudflare (no raw sockets) or TLS 1.3-only servers that a strict client trusts:
     // fall back to Certificate Transparency so the user still gets dates.
     if (!isIp && https.ok === true && probe.code !== 'refused' && probe.code !== 'blocked') {
@@ -199,7 +222,7 @@ export async function checkHost({ host, port, isIp }, { connect }) {
     return result;
   }
 
-  result.tls = { ok: true, version: probe.version, cipher: probe.cipher, secureRenegotiation: probe.secureRenegotiation, sct: probe.sct };
+  result.tls = { ok: true, attempts: probe.attempts, version: probe.version, cipher: probe.cipher, secureRenegotiation: probe.secureRenegotiation, sct: probe.sct };
 
   const parsed = probe.certs.slice(0, 10).map((der) => { try { return parseCertificate(der); } catch { return null; } });
   if (!parsed.length || !parsed[0]) {

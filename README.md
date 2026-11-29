@@ -2,7 +2,7 @@
 
 複数ドメインの SSL/TLS 証明書をまとめて検査し、**残り日数** と **Chrome でサイトが表示されない原因** を特定する PWA。
 
-- アプリ: https://github30.github.io/opus55-ssl-checker/ (English: `/en/`)
+- アプリ: https://github30.github.io/opus55-ssl-checker/ (日本語 / English `/en/` / 简体中文 `/zh/` / 한국어 `/ko/` / Tiếng Việt `/vi/`)
 - API: `GET https://ssl-checker-api.6u.workers.dev/check?host=example.com`
 
 ## 機能
@@ -14,7 +14,7 @@
 ## 構成
 | パス | 内容 |
 |---|---|
-| `site/src/` | フロントエンド(vanilla JS)。`parse.js` 入力解析、`diagnose.js` 診断、`i18n.js` 文言 |
+| `site/src/` | フロントエンド(vanilla JS)。`parse.js` 入力解析、`diagnose.js` 診断、`i18n.js` 言語一覧, `i18n/<lang>.js` 各言語の文言 |
 | `scripts/build.mjs` | `dist/` を生成(ja/en の HTML、manifest、sitemap、llms.txt、SW) |
 | `worker/` | Cloudflare Worker。raw TLS 1.2 ハンドシェイクで証明書チェーンを取得し、X.509 / OCSP / CRL を自前でパース |
 

@@ -41,7 +41,7 @@ test('untrusted long-lived cert is reported untrusted, not too long', () => {
   const d = diagnose(base({ notBefore: '2023-01-01T00:00:00Z', notAfter: '2028-01-01T00:00:00Z' }, { https: { ok: false, status: 526, error: 'invalid_certificate' } }), NOW);
   assert.equal(d.chromeError, 'NET::ERR_CERT_AUTHORITY_INVALID');
 });
-test('raw socket timeout but HTTPS works is not an outage', () => {
+test('raw socket timeout but HTTPS works is not an outage (warn only)', () => {
   const d = diagnose({ ...base(), chain: undefined, tls: { ok: false, code: 'timeout' } }, NOW);
   assert.notEqual(d.level, 'error');
 });
@@ -50,3 +50,7 @@ test('expiring soon + other warning does not claim only expiry', () => {
   assert.equal(d.headline, 'v.chain');
 });
 test('missing notAfter gives null days', () => { assert.equal(diagnose(base({ notAfter: undefined }), NOW).days, null); });
+test('probe failure without cert data is never reported as fine', () => {
+  const d = diagnose({ ...base(), chain: undefined, revocation: undefined, chainInfo: undefined, tls: { ok: false, code: 'timeout' } }, NOW);
+  assert.equal(d.level, 'warn'); assert.equal(d.headline, 'v.partial'); assert.equal(d.days, null);
+});

@@ -49,7 +49,8 @@ export function diagnose(r, now = Date.now()) {
   if (!tls.ok) {
     const c = tls.code || '';
     if (tls.cfProxied) add('tls', 'info', 'tls.cf');
-    else if (httpsWorks) add('tls', 'info', 'tls.tls13only'); // raw probe failed but a real HTTPS client succeeds
+    else if (httpsWorks && tls.tls13Only) add('tls', 'info', 'tls.tls13only');
+    else if (httpsWorks) add('tls', 'warn', 'tls.probefail', { code: c || '-' }); // raw probe failed, real HTTPS works
     else if (c === 'refused') { add('tls', 'error', 'tls.refused', { port: r.port }); fail('ERR_CONNECTION_REFUSED', 'v.refused'); }
     else if (c === 'timeout') { add('tls', 'error', 'tls.timeout', { port: r.port }); fail('ERR_CONNECTION_TIMED_OUT', 'v.timeout'); }
     else if (c === 'not_tls') { add('tls', 'error', 'tls.nottls'); fail('ERR_SSL_PROTOCOL_ERROR', 'v.protocol'); }
@@ -124,6 +125,8 @@ export function diagnose(r, now = Date.now()) {
   } else if (!hardFail && !httpsWorks) {
     add('cert', 'error', 'cert.none');
     fail('ERR_SSL_PROTOCOL_ERROR', 'v.protocol');
+  } else if (!hardFail) {
+    add('cert', 'warn', 'cert.unknown'); // HTTPS works but no certificate data: never claim "fine"
   }
 
   // --- HTTP response ---
@@ -152,6 +155,7 @@ export function diagnose(r, now = Date.now()) {
     if (!headline) {
       const warns = checks.filter((c) => c.level === 'warn');
       if (level === 'warn' && warns.every((c) => c.id === 'exp')) headline = 'v.soon';
+      else if (level === 'warn' && warns.some((c) => c.id === 'cert')) headline = 'v.partial';
       else if (level === 'warn' && warns.some((c) => c.id === 'chain')) headline = 'v.chain';
       else if (level === 'warn') headline = 'v.warn';
       else headline = 'v.ok';

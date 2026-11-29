@@ -37,12 +37,21 @@ if (process.argv[2] === 'screenshots') {
   await shot(full(180, 0.9), 180, 180, `${OUT}icons/apple-touch-icon.png`);
   await shot(full(512, 0.72), 512, 512, `${OUT}icons/maskable-512.png`);
 
-  const og = `
-  <div style="width:1200px;height:630px;box-sizing:border-box;padding:72px 80px;background:linear-gradient(135deg,#0b57d0,#062e6f);color:#fff;font-family:system-ui,'Noto Sans CJK JP','Noto Sans JP',sans-serif;display:flex;flex-direction:column;justify-content:space-between">
+  // OGP images, one per language (og.png = Japanese default)
+  const OG = {
+    ja: ['SSL証明書チェッカー', '残り日数と「サイトが表示されない原因」を一括診断', 'ja'],
+    en: ['SSL Certificate Checker', 'Days left & why a site won\u2019t load \u2014 many domains at once', 'en'],
+    zh: ['SSL 证书检测工具', '批量查看证书剩余天数与网站打不开的原因', 'zh-CN'],
+    ko: ['SSL 인증서 검사기', '남은 일수와 사이트가 열리지 않는 원인을 한 번에', 'ko'],
+    vi: ['Kiểm tra chứng chỉ SSL', 'Số ngày còn lại & lý do web không mở được', 'vi'],
+  };
+  for (const [code, [title, sub, lang]] of Object.entries(OG)) {
+    const og = `
+  <div lang="${lang}" style="width:1200px;height:630px;box-sizing:border-box;padding:72px 80px;background:linear-gradient(135deg,#0b57d0,#062e6f);color:#fff;font-family:system-ui,'Noto Sans CJK ${lang === 'ko' ? 'KR' : lang === 'zh-CN' ? 'SC' : 'JP'}','Noto Sans',sans-serif;display:flex;flex-direction:column;justify-content:space-between">
     <div style="display:flex;align-items:center;gap:20px">${svg.replace('<svg ', '<svg width="84" height="84" ').replace('fill="#0b57d0"/>', 'fill="#ffffff22"/>')}<span style="font-size:44px;font-weight:700">SSL Checker</span></div>
     <div>
-      <div style="font-size:64px;font-weight:800;line-height:1.15">SSL証明書チェッカー</div>
-      <div style="font-size:32px;opacity:.9;margin-top:16px">残り日数と「サイトが表示されない原因」を一括診断</div>
+      <div style="font-size:64px;font-weight:800;line-height:1.15">${title}</div>
+      <div style="font-size:32px;opacity:.9;margin-top:16px">${sub}</div>
     </div>
     <div style="display:flex;gap:18px">
       ${[['92', '#6dd58c', 'example.com'], ['27', '#ffb340', 'shop.example.jp'], ['0', '#ff8a80', 'old.example.net']].map(([d, c, h]) => `
@@ -51,7 +60,8 @@ if (process.argv[2] === 'screenshots') {
         <div style="font-size:24px">${h}</div></div>`).join('')}
     </div>
   </div>`;
-  await shot(og, 1200, 630, `${OUT}og.png`);
+    await shot(og, 1200, 630, `${OUT}${code === 'ja' ? 'og.png' : `og-${code}.png`}`);
+  }
 }
 await browser.close();
 console.log('done');
