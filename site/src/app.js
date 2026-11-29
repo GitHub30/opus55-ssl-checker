@@ -21,6 +21,8 @@ const els = {
 let items = new Map();
 let filter = 'all';
 let runId = 0;
+let runCtrl = null;
+let running = false;
 
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -69,15 +71,21 @@ els.q.addEventListener('keydown', (e) => {
 });
 els.sample.addEventListener('click', () => { els.q.value = SAMPLE; updateDetect(); store.set(STORE_KEY, SAMPLE); els.q.focus(); });
 els.clear.addEventListener('click', () => { els.q.value = ''; updateDetect(); store.set(STORE_KEY, ''); els.q.focus(); });
-els.form.addEventListener('submit', (e) => { e.preventDefault(); run(); });
+els.form.addEventListener('submit', (e) => { e.preventDefault(); if (!running) run(); });
 
 // ---------- checking ----------
-async function fetchCheck(host, signalRun) {
+const sleep = (ms, signal) => new Promise((resolve, reject) => {
+  const id = setTimeout(resolve, ms);
+  signal.addEventListener('abort', () => { clearTimeout(id); reject(signal.reason); }, { once: true });
+});
+
+async function fetchCheck(host, signalRun, signal) {
   for (let attempt = 0; attempt < 3; attempt++) {
     let res;
     try {
-      res = await fetch(`${API}/check?host=${encodeURIComponent(host)}`, { signal: AbortSignal.timeout(45000) });
+      res = await fetch(`${API}/check?host=${encodeURIComponent(host)}`, { signal: AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(45000)]) : signal });
     } catch (e) {
+      if (signal.aborted) return null;
       if (!navigator.onLine) throw new Error(t('err.offline'));
       if (attempt < 1) continue;
       throw new Error(t('err.api', { detail: e.name === 'TimeoutError' ? 'timeout' : (e.message || 'network') }));
@@ -85,12 +93,16 @@ async function fetchCheck(host, signalRun) {
     if (signalRun !== runId) return null;
     if (res.status === 429) {
       const wait = Math.min(60, +res.headers.get('retry-after') || 20);
-      if (attempt < 2) { await new Promise((r) => setTimeout(r, wait * 1000)); continue; }
+      if (attempt < 2) {
+        try { await sleep(wait * 1000, signal); } catch { return null; }
+        if (signalRun !== runId) return null;
+        continue;
+      }
       throw new Error(t('err.rate'));
     }
     if (res.status === 400) throw new Error(t('err.invalid'));
     if (!res.ok) throw new Error(t('err.api', { detail: `HTTP ${res.status}` }));
-    return res.json();
+    try { return await res.json(); } catch { throw new Error(t('err.api', { detail: 'invalid response' })); }
   }
   throw new Error(t('err.rate'));
 }
@@ -99,6 +111,11 @@ async function run(hostsOverride) {
   const p = hostsOverride ? { hosts: hostsOverride } : updateDetect();
   if (!p || !p.hosts.length) { els.q.focus(); return; }
   const my = ++runId;
+  if (runCtrl) runCtrl.abort();
+  runCtrl = new AbortController();
+  const signal = runCtrl.signal;
+  running = true;
+  els.recheck.disabled = true;
   items = new Map();
   els.list.textContent = '';
   els.results.hidden = false;
@@ -118,20 +135,23 @@ async function run(hostsOverride) {
   const worker = async () => {
     while (queue.length && my === runId) {
       const it = queue.shift();
-      await checkOne(it, my);
+      await checkOne(it, my, signal);
     }
   };
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker));
   if (my === runId) {
+    running = false;
     els.go.disabled = false;
+    els.recheck.disabled = false;
     updateSummary();
   }
 }
 
-async function checkOne(it, my) {
-  it.state = 'loading'; it.error = null; render(it);
+async function checkOne(it, my, signal = runCtrl.signal) {
+  if (it.state === 'loading' && it.started) return; // already in flight
+  it.state = 'loading'; it.started = true; it.error = null; render(it); updateSummary();
   try {
-    const data = await fetchCheck(it.host, my);
+    const data = await fetchCheck(it.host, my, signal);
     if (my !== runId || !data) return;
     it.data = data;
     it.dx = diagnose(data);
@@ -140,6 +160,7 @@ async function checkOne(it, my) {
     it.error = e.message;
   }
   it.state = 'done';
+  it.started = false;
   render(it);
   updateSummary();
 }
@@ -186,6 +207,8 @@ function render(it) {
     b.textContent = ''; small.textContent = '';
     verdict.textContent = t('st.checking');
     arc.style.strokeDashoffset = '';
+    const dl = li.querySelector('.detail');
+    if (!dl.hidden) renderDetail(it, dl);
     return;
   }
   if (it.error) {
@@ -208,6 +231,7 @@ function render(it) {
     arc.style.strokeDashoffset = String(119.38 * (1 - frac));
   }
   verdict.append(t(dx.headline));
+  if (days !== null && days > WARN_DAYS) verdict.append(el('span', { class: 'vh', text: ` (${t('days.sr', { n: days })})` }));
   if (days !== null && days < 0) verdict.append(el('span', { class: 'badge error', text: t('badge.expired') }));
   else if (days !== null && days <= WARN_DAYS) verdict.append(el('span', { class: `badge ${days <= CRIT_DAYS ? 'error' : 'warn'}`, text: t('days.left', { n: days }) }));
 
@@ -298,7 +322,7 @@ function renderDetail(it, box) {
 
 function appendActions(it, box) {
   const recheck = el('button', { type: 'button', class: 'btn text sm', text: t('act.recheck') });
-  recheck.addEventListener('click', () => checkOne(it, runId));
+  recheck.addEventListener('click', () => { if (!it.started) checkOne(it, runId); });
   box.append(el('div', { class: 'dactions' },
     recheck,
     el('a', { href: `https://${it.host}/`, target: '_blank', rel: 'noopener noreferrer', text: t('act.open') })));
@@ -317,11 +341,16 @@ function updateSummary() {
   els.progress.hidden = c.loading === 0;
   els.progress.firstElementChild.style.width = `${c.all ? (done / c.all) * 100 : 0}%`;
   els.status.textContent = c.loading ? `${t('st.checking')} ${t('st.progress', { done, n: c.all })}` : t('st.done', { n: c.all });
-  els.filters.textContent = '';
-  for (const k of ['all', 'ok', 'warn', 'error']) {
-    const b = el('button', { type: 'button', class: `chip ${k}`, 'aria-pressed': String(filter === k) }, t(`sum.${k}`), ' ', el('i', { text: String(c[k]) }));
-    b.addEventListener('click', () => { filter = k; applyView(); updateSummary(); });
-    els.filters.append(b);
+  if (!els.filters.firstChild) {
+    for (const k of ['all', 'ok', 'warn', 'error']) {
+      const b = el('button', { type: 'button', class: `chip ${k}`, 'data-k': k }, t(`sum.${k}`), ' ', el('i'));
+      b.addEventListener('click', () => { filter = k; updateSummary(); });
+      els.filters.append(b);
+    }
+  }
+  for (const b of els.filters.children) {
+    b.setAttribute('aria-pressed', String(filter === b.dataset.k));
+    b.querySelector('i').textContent = String(c[b.dataset.k]);
   }
   applyView();
 }
@@ -339,13 +368,15 @@ function applyView() {
     if (mode === 'status') return SEV[levelOf(a)] - SEV[levelOf(b)] || (a.dx?.days ?? 1e9) - (b.dx?.days ?? 1e9) || a.idx - b.idx;
     return a.idx - b.idx;
   });
+  const current = [...els.list.children];
+  const changed = arr.some((it, i) => current[i] !== it.el);
   for (const it of arr) {
     it.el.hidden = !(filter === 'all' || levelOf(it) === filter);
-    els.list.append(it.el);
+    if (changed) els.list.append(it.el); // only move nodes when the order really changed (keeps keyboard focus)
   }
 }
 els.sort.addEventListener('change', applyView);
-els.recheck.addEventListener('click', () => { const hosts = [...items.keys()]; if (hosts.length) run(hosts); });
+els.recheck.addEventListener('click', () => { const hosts = [...items.keys()]; if (hosts.length && !running) run(hosts); });
 
 function toast(msg) {
   const d = el('div', { class: 'toast', role: 'status', text: msg });
@@ -362,6 +393,8 @@ function shareUrl(hosts) {
 }
 function updateUrl(hosts) {
   try { history.replaceState(null, '', shareUrl(hosts)); } catch { /* ignore */ }
+  const lang = document.querySelector('.lang');
+  if (lang) { const u = new URL(lang.href); u.search = new URL(shareUrl(hosts)).search; lang.href = u.toString(); }
 }
 
 els.share.addEventListener('click', async () => {
@@ -374,7 +407,7 @@ els.share.addEventListener('click', async () => {
 
 const csvCell = (v) => {
   let s = String(v ?? '');
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // CSV formula injection guard
+  if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`; // CSV formula injection guard
   return `"${s.replace(/"/g, '""')}"`;
 };
 els.csv.addEventListener('click', () => {

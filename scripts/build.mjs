@@ -22,7 +22,8 @@ const js = await build({
   bundle: true, minify: true, format: 'esm', target: ['es2020'], write: false, legalComments: 'none',
 });
 const appJs = js.outputFiles[0].text;
-await writeFile(new URL('app.js', OUT), appJs);
+const appName = `app.${createHash('sha256').update(appJs).digest('hex').slice(0, 10)}.js`;
+await writeFile(new URL(appName, OUT), appJs);
 
 // CSS (inlined)
 const css = (await transform(await readFile(new URL('style.css', SRC), 'utf8'), { loader: 'css', minify: true })).code.trim();
@@ -74,7 +75,8 @@ for (const lang of ['ja', 'en']) {
     lang,
     altLang: isJa ? 'en' : 'ja',
     base: isJa ? '' : '../',
-    homePath: isJa ? '' : 'en/',
+    homeHref: './',
+    appJs: appName,
     canonical: isJa ? SITE_URL : `${SITE_URL}en/`,
     altHref: isJa ? 'en/' : '../',
     siteUrl: SITE_URL,
@@ -95,13 +97,15 @@ for (const lang of ['ja', 'en']) {
   await writeFile(new URL(isJa ? 'index.html' : 'en/index.html', OUT), html);
 }
 
-// Manifest
+// Manifests (one per language so installing from /en/ opens the English UI)
+for (const lang of ['ja', 'en']) {
+const isJa = lang === 'ja';
 const manifest = {
   id: './',
-  name: 'SSL Checker – 証明書チェッカー',
+  name: isJa ? 'SSL Checker – 証明書チェッカー' : 'SSL Checker – Certificate checker',
   short_name: 'SSL Checker',
-  description: STRINGS.ja['meta.desc'],
-  lang: 'ja',
+  description: STRINGS[lang]['meta.desc'],
+  lang,
   dir: 'ltr',
   start_url: './',
   scope: './',
@@ -109,7 +113,7 @@ const manifest = {
   display_override: ['fullscreen', 'standalone', 'minimal-ui'],
   orientation: 'any',
   background_color: '#f8fafd',
-  theme_color: '#0b57d0',
+  theme_color: '#f8fafd',
   categories: ['developer', 'utilities', 'productivity'],
   icons: [
     { src: 'icons/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
@@ -122,11 +126,16 @@ const manifest = {
     { src: 'screenshots/wide.png', sizes: '1920x1080', type: 'image/png', form_factor: 'wide', label: 'SSL Checker results' },
   ],
   shortcuts: [
-    { name: 'English', short_name: 'EN', url: './en/', icons: [{ src: 'icons/icon-192.png', sizes: '192x192' }] },
+    isJa ? { name: 'English', short_name: 'EN', url: './en/', icons: [{ src: 'icons/icon-192.png', sizes: '192x192' }] }
+      : { name: '日本語', short_name: 'JA', url: '../', icons: [{ src: '../icons/icon-192.png', sizes: '192x192' }] },
   ],
   share_target: { action: './', method: 'GET', params: { title: 'title', text: 'text', url: 'url' } },
 };
-await writeFile(new URL('manifest.webmanifest', OUT), JSON.stringify(manifest, null, 2));
+if (!isJa) {
+  for (const i of [...manifest.icons, ...manifest.screenshots]) i.src = `../${i.src}`;
+}
+await writeFile(new URL(isJa ? 'manifest.webmanifest' : 'en/manifest.webmanifest', OUT), JSON.stringify(manifest, null, 2));
+}
 
 // Sitemap
 const today = new Date().toISOString().slice(0, 10);
@@ -182,8 +191,13 @@ ${[1, 2, 3, 4, 5, 6].map((i) => `### ${en[`faq.q${i}`]}\n${en[`faq.a${i}`]}\n`).
 await cp(new URL('site/public/', ROOT), OUT, { recursive: true });
 await writeFile(new URL('.nojekyll', OUT), '');
 
-// Service worker with content hash
-const hash = createHash('sha256').update(appJs).update(await readFile(new URL('index.html', OUT))).update(await readFile(new URL('en/index.html', OUT))).digest('hex').slice(0, 10);
-await writeFile(new URL('sw.js', OUT), (await readFile(new URL('sw.js', SRC), 'utf8')).replace('__VERSION__', hash));
+// Service worker: version = hash of every file in dist/
+const { readdir } = await import('node:fs/promises');
+const h = createHash('sha256');
+for (const f of (await readdir(OUT, { recursive: true, withFileTypes: true })).filter((d) => d.isFile()).map((d) => `${d.parentPath || d.path}/${d.name}`).sort()) {
+  h.update(f.slice(OUT.pathname.length)).update(await readFile(f));
+}
+const hash = h.digest('hex').slice(0, 10);
+await writeFile(new URL('sw.js', OUT), (await readFile(new URL('sw.js', SRC), 'utf8')).replace('__VERSION__', hash).replace('__APPJS__', appName));
 
 console.log(`built dist/ (app.js ${appJs.length} B, css ${css.length} B, sw ${hash})`);

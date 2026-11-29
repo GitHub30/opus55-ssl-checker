@@ -33,3 +33,17 @@ test('caps at 50', () => {
   assert.equal(r.hosts.length, 50);
   assert.equal(r.truncated, 10);
 });
+
+test('Japanese prose around domains', () => {
+  assert.deepEqual(parseInput('「example.com」を確認').hosts, ['example.com']);
+  assert.deepEqual(parseInput('下記の件 example.comの証明書が切れています').hosts, ['example.com']);
+  assert.deepEqual(parseInput('example.co.jpとwww.example.jpの証明書').hosts, ['example.co.jp', 'www.example.jp']);
+  assert.deepEqual(parseInput('https://日本語.jp/path を開けない').hosts, ['xn--wgv71a119e.jp']);
+});
+
+test('tricky extraction', () => {
+  assert.deepEqual(parseInput('git@github.com:org/repo.git').hosts, ['github.com']);
+  assert.deepEqual(parseInput('mail foo.bar+tag@example.com now').hosts, ['example.com']);
+  assert.deepEqual(parseInput('see 203.0.113.5 and http://example.com:80/').hosts, ['203.0.113.5', 'example.com']);
+  assert.deepEqual(parseInput('a.example.com\nfoo.local').hosts, ['a.example.com']);
+});

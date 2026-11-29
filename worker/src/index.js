@@ -46,7 +46,8 @@ export default {
     if (!target) return json(req, 400, { error: 'invalid_host' });
 
     if (env.RL) {
-      const ip = req.headers.get('cf-connecting-ip') || 'anon';
+      let ip = req.headers.get('cf-connecting-ip') || 'anon';
+      if (ip.includes(':')) ip = ip.split(':').slice(0, 4).join(':') + '::/64'; // IPv6 clients rotate within a /64
       try {
         const { success } = await env.RL.limit({ key: ip });
         if (!success) return json(req, 429, { error: 'rate_limited' }, { 'retry-after': '60' });

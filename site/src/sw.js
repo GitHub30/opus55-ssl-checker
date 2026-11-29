@@ -1,10 +1,10 @@
 // Offline-capable app shell. API calls are never cached.
 const VERSION = '__VERSION__';
 const CACHE = `sslchk-${VERSION}`;
-const SHELL = ['./', './en/', './app.js', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png'];
+const SHELL = ['./', './en/', './__APPJS__', './manifest.webmanifest', './en/manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -20,11 +20,17 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== location.origin) return; // API & third parties: straight to network
 
   if (req.mode === 'navigate') {
-    // Network first so updates show up immediately; fall back to the cached shell offline.
+    // Network first so updates show up immediately; only the two app pages are cached as the offline shell.
+    const scope = new URL(self.registration.scope);
+    const rel = url.pathname.slice(scope.pathname.length);
+    const shellKey = rel === '' || rel === 'index.html' ? './' : (rel === 'en/' || rel === 'en/index.html' ? './en/' : null);
     e.respondWith(fetch(req).then((res) => {
-      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(url.pathname.endsWith('/en/') ? './en/' : './', copy)); }
+      if (shellKey && res.ok && (res.headers.get('content-type') || '').includes('text/html')) {
+        const copy = res.clone();
+        caches.open(CACHE).then((c) => c.put(shellKey, copy));
+      }
       return res;
-    }).catch(async () => (await caches.match(url.pathname.includes('/en/') ? './en/' : './')) || Response.error()));
+    }).catch(async () => (await caches.match(shellKey || './')) || Response.error()));
     return;
   }
   e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => {

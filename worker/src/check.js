@@ -1,6 +1,6 @@
 import { parseCertificate, hostMatches, fingerprints, publicCert, bytesEqual } from './x509.js';
 import { probeTls, TlsProbeError } from './tls.js';
-import { parseOcspResponse, queryOcsp, queryCrl } from './ocsp.js';
+import { parseOcspResponse, queryOcsp, queryCrl, safeFetchUrl, readCapped, certIdHashes } from './ocsp.js';
 
 const UA = 'Mozilla/5.0 (compatible; SSLChecker/1.0; +https://github30.github.io/opus55-ssl-checker/)';
 const DOH = ['https://cloudflare-dns.com/dns-query', 'https://dns.google/resolve'];
@@ -42,44 +42,60 @@ export async function httpsProbe(host, port) {
   const url = `https://${host}${port === 443 ? '' : `:${port}`}/`;
   try {
     const r = await fetch(url, { redirect: 'manual', headers: { 'user-agent': UA }, signal: AbortSignal.timeout(8000) });
-    r.body?.cancel();
+    r.body?.cancel().catch(() => {});
+    const server = r.headers.get('server');
     const out = {
       ok: true,
       status: r.status,
       location: r.headers.get('location'),
       hsts: r.headers.get('strict-transport-security'),
-      server: r.headers.get('server'),
+      server,
       ms: Date.now() - t0,
     };
-    // Cloudflare surfaces origin TLS failures as 525/526.
-    if (r.status === 525 || r.status === 526) { out.ok = false; out.error = r.status === 526 ? 'invalid_certificate' : 'ssl_handshake_failed'; }
+    // Cloudflare reports origin TLS failures as 525/526 and edge/origin errors as 520–530.
+    if (r.status === 526) { out.ok = false; out.error = 'invalid_certificate'; }
+    else if (r.status === 525) { out.ok = false; out.error = 'ssl_handshake_failed'; }
+    else if (r.status >= 520 && r.status <= 530 && /cloudflare/i.test(server || '')) { out.ok = false; out.error = `cloudflare_${r.status}`; }
     return out;
   } catch (e) {
-    return { ok: false, error: String(e.message || e).slice(0, 300), ms: Date.now() - t0 };
+    return { ok: false, error: 'request_failed', ms: Date.now() - t0 };
   }
 }
 
 export async function httpProbe(host) {
   try {
     const r = await fetch(`http://${host}/`, { redirect: 'manual', headers: { 'user-agent': UA }, signal: AbortSignal.timeout(6000) });
-    r.body?.cancel();
+    r.body?.cancel().catch(() => {});
     const loc = r.headers.get('location') || '';
-    return { ok: true, status: r.status, location: loc || null, redirectsToHttps: r.status >= 300 && r.status < 400 && /^https:/i.test(loc) };
-  } catch (e) {
-    return { ok: false, error: String(e.message || e).slice(0, 200) };
+    return { ok: true, status: r.status, redirectsToHttps: r.status >= 300 && r.status < 400 && /^https:/i.test(loc) };
+  } catch {
+    return { ok: false };
   }
 }
 
 async function fetchCaIssuer(url) {
-  if (!/^https?:\/\//i.test(url)) return null;
+  const safe = safeFetchUrl(url);
+  if (!safe) return null;
   try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(5000) });
-    if (!r.ok) return null;
-    const b = new Uint8Array(await r.arrayBuffer());
-    if (b.length > 64 * 1024) return null;
-    return parseCertificate(b);
+    const r = await fetch(safe, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
+    if (!r.ok) { r.body?.cancel().catch(() => {}); return null; }
+    return parseCertificate(await readCapped(r, 64 * 1024));
   } catch { return null; }
 }
+
+const firstHttp = (urls) => urls.find((u) => /^https?:\/\//i.test(u));
+
+// Cloudflare's published IPv4 ranges (https://www.cloudflare.com/ips-v4) – workers cannot open raw sockets to these.
+const CF_V4 = ['173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18', '108.162.192.0/18',
+  '190.93.240.0/20', '188.114.96.0/20', '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13',
+  '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22'];
+const ip2n = (ip) => ip.split('.').reduce((a, x) => a * 256 + +x, 0);
+export function isCloudflareIp(ip) {
+  if (ip.includes(':')) return /^(2400:cb00|2606:4700|2803:f800|2405:b500|2405:8100|2a06:98c0|2a06:98c1|2c0f:f248):/i.test(ip);
+  const n = ip2n(ip);
+  return CF_V4.some((c) => { const [b, l] = c.split('/'); const size = 2 ** (32 - +l); const s = ip2n(b); return n >= s && n < s + size; });
+}
+
 
 const sanMatches = (names, host) => names.some((n) => {
   n = String(n).toLowerCase();
@@ -156,9 +172,8 @@ export async function checkHost({ host, port, isIp }, { connect }) {
   }
 
   const [probe, https, http] = await Promise.all([
-    probeTls(connect, host, port, { sni: isIp ? null : host }).then((r) => ({ ok: true, ...r }), (e) => ({
-      ok: false, code: e instanceof TlsProbeError ? e.code : 'error', error: String(e.message || e).slice(0, 300),
-    })),
+    probeTls(connect, host, port, { sni: isIp ? null : host }).then((r) => ({ ok: true, ...r }), (e) => (
+      e instanceof TlsProbeError ? { ok: false, code: e.code, error: e.message } : { ok: false, code: 'error', error: 'TLS probe failed' })),
     isIp ? Promise.resolve({ ok: null, skipped: true }) : httpsProbe(host, port),
     port === 443 && !isIp ? httpProbe(host) : Promise.resolve(null),
   ]);
@@ -166,10 +181,13 @@ export async function checkHost({ host, port, isIp }, { connect }) {
   result.http = http;
 
   if (!probe.ok) {
-    result.tls = { ok: false, code: probe.code, error: probe.error, cfProxied: probe.code === 'cf_blocked' };
-    // TLS 1.3-only servers or hosts behind Cloudflare we cannot reach with raw sockets:
+    const ips = [...(result.dns.a || []), ...(result.dns.aaaa || [])];
+    const cfProxied = probe.code === 'cf_blocked' && ips.some(isCloudflareIp);
+    if (probe.code === 'cf_blocked' && !cfProxied) { probe.code = 'blocked'; probe.error = 'This address cannot be checked'; }
+    result.tls = { ok: false, code: probe.code, error: probe.error, cfProxied };
+    // Hosts behind Cloudflare (no raw sockets) or TLS 1.3-only servers that a strict client trusts:
     // fall back to Certificate Transparency so the user still gets dates.
-    if (!isIp && (probe.code === 'cf_blocked' || probe.code === 'alert_protocol_version' || probe.code === 'alert_handshake_failure' || (https.ok && probe.code !== 'refused'))) {
+    if (!isIp && https.ok === true && probe.code !== 'refused' && probe.code !== 'blocked') {
       const ct = await ctLookup(host);
       if (ct) {
         result.tls.fallback = 'ct';
@@ -183,46 +201,56 @@ export async function checkHost({ host, port, isIp }, { connect }) {
 
   result.tls = { ok: true, version: probe.version, cipher: probe.cipher, secureRenegotiation: probe.secureRenegotiation, sct: probe.sct };
 
-  const parsed = [];
-  for (const der of probe.certs.slice(0, 10)) {
-    try { parsed.push(parseCertificate(der)); } catch (e) { parsed.push(null); }
-  }
+  const parsed = probe.certs.slice(0, 10).map((der) => { try { return parseCertificate(der); } catch { return null; } });
   if (!parsed.length || !parsed[0]) {
     result.tls.ok = false;
-    result.tls.code = 'bad_certificate';
-    result.tls.error = 'Could not parse the server certificate';
+    result.tls.code = parsed.length ? 'bad_certificate' : 'no_certificate';
+    result.tls.error = parsed.length ? 'Could not parse the server certificate' : 'Server sent no certificate';
     result.ms = Date.now() - started;
     return result;
   }
+  const parseErrors = parsed.filter((c) => !c).length;
   const chain = parsed.filter(Boolean);
   const leaf = chain[0];
 
   // Chain linkage: each cert should be issued by the next one.
-  let ordered = true;
+  let ordered = parseErrors === 0;
   for (let i = 0; i + 1 < chain.length; i++) if (!bytesEqual(chain[i]._issuerDer, chain[i + 1]._subjectDer)) ordered = false;
 
-  // Is the chain complete? The last cert should either be a root, or be issued by a root (which servers may omit).
-  const last = chain[chain.length - 1];
-  let complete = null;
-  let fetchedIssuer = null;
-  if (last.selfIssued) complete = true;
-  else if (last.caIssuers.length) {
-    fetchedIssuer = await fetchCaIssuer(last.caIssuers[0]);
-    if (fetchedIssuer) complete = chain.length > 1 ? fetchedIssuer.selfIssued : false;
+  // Only contact URLs embedded in the certificate when a strict TLS client already trusts it, so a
+  // forged certificate cannot turn this API into a request proxy.
+  const trusted = https.ok === true;
+  const selfSigned = leaf.selfIssued && chain.length === 1;
+
+  // Complete = the leaf's issuer was served (the most common real-world misconfiguration is a missing intermediate).
+  let issuer = chain.slice(1).find((c) => bytesEqual(leaf._issuerDer, c._subjectDer)) || null;
+  let complete = selfSigned ? null : !!issuer;
+  let missingIssuer = null;
+  if (!issuer && !selfSigned && trusted) {
+    const url = firstHttp(leaf.caIssuers);
+    const fetched = url ? await fetchCaIssuer(url) : null;
+    if (fetched && bytesEqual(fetched._subjectDer, leaf._issuerDer)) {
+      issuer = fetched;
+      if (fetched.selfIssued) complete = true; // leaf issued directly by a root
+      else missingIssuer = { subject: fetched.subjectString };
+    }
   }
-  const issuer = chain[1] && bytesEqual(leaf._issuerDer, chain[1]._subjectDer) ? chain[1]
-    : (fetchedIssuer && bytesEqual(leaf._issuerDer, fetchedIssuer._subjectDer) ? fetchedIssuer : null);
 
   // Revocation: staple → OCSP → CRL
   const revocation = { staple: null, ocsp: null, crl: null };
+  const hashes = issuer ? await certIdHashes(leaf, issuer) : null;
   if (probe.staple) {
-    try { revocation.staple = parseOcspResponse(probe.staple, leaf); } catch (e) { revocation.staple = { status: 'error', detail: 'unparseable staple' }; }
+    try { revocation.staple = parseOcspResponse(probe.staple, leaf, hashes); } catch { revocation.staple = { status: 'error', detail: 'unparseable staple' }; }
   }
-  if (leaf.ocsp.length && issuer) {
-    try { revocation.ocsp = await queryOcsp(leaf.ocsp[0], leaf, issuer); } catch (e) { revocation.ocsp = { status: 'error', detail: String(e.message || e).slice(0, 120) }; }
-  }
-  if (!revocation.ocsp && leaf.crl.length) {
-    try { revocation.crl = await queryCrl(leaf.crl[0], leaf); } catch (e) { revocation.crl = { status: 'error', detail: String(e.message || e).slice(0, 120) }; }
+  if (trusted) {
+    const ocspUrl = firstHttp(leaf.ocsp);
+    if (ocspUrl && issuer) {
+      try { revocation.ocsp = await queryOcsp(ocspUrl, leaf, issuer); } catch { revocation.ocsp = { status: 'error', detail: 'responder unavailable' }; }
+    }
+    const crlUrl = firstHttp(leaf.crl);
+    if ((!revocation.ocsp || revocation.ocsp.status === 'error') && crlUrl) {
+      try { revocation.crl = await queryCrl(crlUrl, leaf); } catch { revocation.crl = { status: 'error', detail: 'CRL unavailable' }; }
+    }
   }
   result.revocation = revocation;
 
@@ -234,8 +262,9 @@ export async function checkHost({ host, port, isIp }, { connect }) {
     ordered,
     complete,
     count: chain.length,
-    sentRoot: chain.length > 1 && last.selfIssued,
-    missingIssuer: complete === false && fetchedIssuer ? { subject: fetchedIssuer.subjectString } : null,
+    parseErrors,
+    sentRoot: chain.length > 1 && chain[chain.length - 1].selfIssued,
+    missingIssuer,
   };
   result.ms = Date.now() - started;
   return result;

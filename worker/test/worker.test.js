@@ -93,3 +93,32 @@ test('FlightParser handles fragmented records and alerts', () => {
   assert.throws(() => a.push(new Uint8Array([21, 3, 3, 0, 2, 2, 70])), /protocol_version/);
   assert.throws(() => new FlightParser().push(new TextEncoder().encode('HTTP/1.1 400 Bad')), /not TLS/);
 });
+
+test('FlightParser stays linear on 1-byte records and rejects huge declared messages', async () => {
+  const { FlightParser } = await import('../src/tls.js');
+  const p = new FlightParser();
+  const hdr = [11, 0xff, 0xff, 0xff];
+  assert.throws(() => { for (const b of hdr) p.push(new Uint8Array([0x16, 3, 3, 0, 1, b])); }, /too large/);
+  const q = new FlightParser();
+  const t0 = performance.now();
+  q.push(new Uint8Array([0x16, 3, 3, 0, 4, 11, 0, 0xff, 0xf0]));
+  for (let i = 0; i < 40000; i++) q.push(new Uint8Array([0x16, 3, 3, 0, 1, 0]));
+  assert.ok(performance.now() - t0 < 300);
+});
+
+test('CRL parsing compares only revoked serials and issuer', async () => {
+  const { crlStatus, safeFetchUrl } = await import('../src/ocsp.js');
+  const { enc } = await import('../src/der.js');
+  const issuer = enc(0x30, enc(0x31, enc(0x30, [0x06, 0x03, 0x55, 0x04, 0x03, ...enc(0x0c, [0x43, 0x41])])));
+  const t = (s) => enc(0x17, [...new TextEncoder().encode(s)]);
+  const serial = enc(0x02, [0x05]);
+  const mk = (revoked) => new Uint8Array(enc(0x30, [...enc(0x30, [...enc(0x02, [1]), ...enc(0x30, [0x06, 0x01, 0x2a]), ...issuer,
+    ...t('260101000000Z'), ...t('491231000000Z'), ...(revoked.length ? enc(0x30, revoked.flatMap((r) => enc(0x30, [...enc(0x02, r), ...t('260101000000Z')]))) : [])]),
+    ...enc(0x30, [0x06, 0x01, 0x2a]), ...enc(0x03, [0])]));
+  const leaf = { _issuerDer: new Uint8Array(issuer), _serialDer: new Uint8Array(serial) };
+  assert.equal(crlStatus(mk([[0x07], [0x05]]), leaf).status, 'revoked');
+  assert.equal(crlStatus(mk([[0x07]]), leaf).status, 'good');
+  assert.equal(crlStatus(mk([[0x05]]), { ...leaf, _issuerDer: new Uint8Array([0x30, 0]) }).status, 'error');
+  assert.equal(safeFetchUrl('http://ocsp.example.com/x'), 'http://ocsp.example.com/x');
+  for (const u of ['ldap://x/y', 'http://x.com:8080/', 'http://10.0.0.1/', 'http://u:p@x.com/', 'file:///etc']) assert.equal(safeFetchUrl(u), null, u);
+});
