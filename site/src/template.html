@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{meta.title}}</title>
+<meta name="description" content="{{meta.desc}}">
+<link rel="canonical" href="{{canonical}}">
+<link rel="alternate" hreflang="ja" href="{{siteUrl}}">
+<link rel="alternate" hreflang="en" href="{{siteUrl}}en/">
+<link rel="alternate" hreflang="x-default" href="{{siteUrl}}">
+<link rel="manifest" href="{{base}}manifest.webmanifest">
+<link rel="icon" href="{{base}}icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="{{base}}icons/apple-touch-icon.png">
+<link rel="preconnect" href="{{apiOrigin}}" crossorigin>
+<link rel="alternate" type="text/plain" title="llms.txt" href="{{siteUrl}}llms.txt">
+<meta name="theme-color" content="#f8fafd" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131314" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="SSL Checker">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="SSL Checker">
+<meta property="og:title" content="{{meta.title}}">
+<meta property="og:description" content="{{meta.desc}}">
+<meta property="og:url" content="{{canonical}}">
+<meta property="og:image" content="{{siteUrl}}og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="{{hero.h1}}">
+<meta property="og:locale" content="{{ogLocale}}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{meta.title}}">
+<meta name="twitter:description" content="{{meta.desc}}">
+<meta name="twitter:image" content="{{siteUrl}}og.png">
+<script type="application/ld+json">{{jsonld}}</script>
+<style>{{css}}</style>
+</head>
+<body>
+<a class="skip" href="#q">{{skip}}</a>
+<header class="top">
+  <a class="brand" href="{{base}}{{homePath}}" aria-label="SSL Checker">
+    <svg viewBox="0 0 48 48" width="32" height="32" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#0b57d0"/><path d="M24 9l12 5v9c0 8-5 14-12 16-7-2-12-8-12-16v-9z" fill="#fff"/><path d="M18.5 24.5l4 4 7.5-8" stroke="#0b57d0" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span>SSL Checker</span>
+  </a>
+  <a class="lang" href="{{altHref}}" hreflang="{{altLang}}" lang="{{altLang}}">{{lang.switch}}</a>
+</header>
+
+<main>
+  <section class="hero">
+    <h1>{{hero.h1}}</h1>
+    <p>{{hero.lead}}</p>
+  </section>
+
+  <form id="f" class="card input" novalidate>
+    <label for="q">{{in.label}}</label>
+    <textarea id="q" name="q" rows="5" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="{{in.ph}}"></textarea>
+    <p id="detect" class="detect" aria-live="polite">{{in.hint}}</p>
+    <div class="btns">
+      <button type="submit" id="go" class="btn primary">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M9.5 3a6.5 6.5 0 015.25 10.33l5.46 5.46-1.42 1.42-5.46-5.46A6.5 6.5 0 119.5 3zm0 2a4.5 4.5 0 100 9 4.5 4.5 0 000-9z"/></svg>
+        <span>{{in.check}}</span>
+      </button>
+      <button type="button" id="sample" class="btn tonal">{{in.sample}}</button>
+      <button type="button" id="clear" class="btn text">{{in.clear}}</button>
+    </div>
+  </form>
+
+  <section id="results" class="results" aria-labelledby="res-h" hidden>
+    <div class="rhead">
+      <h2 id="res-h">{{res.title}}</h2>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </div>
+    <div class="progress" id="progress" hidden><span></span></div>
+    <div class="toolbar">
+      <div class="chips" role="group" aria-label="Filter" id="filters"></div>
+      <div class="tools">
+        <label class="sort"><span class="vh">{{sort.label}}</span>
+          <select id="sort" aria-label="{{sort.label}}">
+            <option value="input">{{sort.input}}</option>
+            <option value="days">{{sort.days}}</option>
+            <option value="status">{{sort.status}}</option>
+          </select>
+        </label>
+        <button type="button" class="btn text sm" id="recheck">{{act.recheck}}</button>
+        <button type="button" class="btn text sm" id="share">{{act.share}}</button>
+        <button type="button" class="btn text sm" id="csv">{{act.csv}}</button>
+      </div>
+    </div>
+    <ul id="list" class="list"></ul>
+  </section>
+
+  <section class="info" aria-labelledby="how-h">
+    <h2 id="how-h">{{how.h}}</h2>
+    <ol class="steps">
+      <li>{{how.1}}</li>
+      <li>{{how.2}}</li>
+      <li>{{how.3}}</li>
+    </ol>
+  </section>
+
+  <section class="info" aria-labelledby="chk-h">
+    <h2 id="chk-h">{{checks.h}}</h2>
+    <div class="tablewrap">
+    <table>
+      <thead><tr><th scope="col">{{checks.th1}}</th><th scope="col">{{checks.th2}}</th></tr></thead>
+      <tbody>
+        <tr><td>{{checks.dns}}</td><td><code>ERR_NAME_NOT_RESOLVED</code></td></tr>
+        <tr><td>{{checks.conn}}</td><td><code>ERR_CONNECTION_REFUSED</code> / <code>ERR_CONNECTION_TIMED_OUT</code></td></tr>
+        <tr><td>{{checks.proto}}</td><td><code>ERR_SSL_PROTOCOL_ERROR</code> / <code>ERR_SSL_VERSION_OR_CIPHER_MISMATCH</code></td></tr>
+        <tr><td>{{checks.date}}</td><td><code>NET::ERR_CERT_DATE_INVALID</code></td></tr>
+        <tr><td>{{checks.name}}</td><td><code>NET::ERR_CERT_COMMON_NAME_INVALID</code></td></tr>
+        <tr><td>{{checks.trust}}</td><td><code>NET::ERR_CERT_AUTHORITY_INVALID</code></td></tr>
+        <tr><td>{{checks.rev}}</td><td><code>NET::ERR_CERT_REVOKED</code></td></tr>
+        <tr><td>{{checks.weak}}</td><td><code>NET::ERR_CERT_WEAK_SIGNATURE_ALGORITHM</code> / <code>NET::ERR_CERT_WEAK_KEY</code></td></tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+
+  <section class="info faq" aria-labelledby="faq-h">
+    <h2 id="faq-h">{{faq.h}}</h2>
+    {{faqHtml}}
+  </section>
+</main>
+
+<footer class="foot">
+  <p>{{foot.note}}</p>
+  <p><a href="https://github.com/GitHub30/opus55-ssl-checker" rel="noopener">{{foot.src}}</a> · <a href="{{siteUrl}}llms.txt">llms.txt</a> · <a href="{{apiOrigin}}/check?host=example.com" rel="nofollow noopener">{{foot.api}}</a></p>
+</footer>
+<template id="tpl-card">
+  <li class="item">
+    <article class="row">
+      <div class="ring" aria-hidden="true"><svg viewBox="0 0 44 44"><circle class="trk" cx="22" cy="22" r="19"/><circle class="arc" cx="22" cy="22" r="19"/></svg><b></b><small></small></div>
+      <div class="main">
+        <h3 class="host"></h3>
+        <p class="verdict"></p>
+        <p class="meta"></p>
+      </div>
+      <button type="button" class="more" aria-expanded="false"><span class="vh"></span><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M7.4 8.6L12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></svg></button>
+    </article>
+    <div class="detail" hidden></div>
+  </li>
+</template>
+<script type="module" src="{{base}}app.js"></script>
+</body>
+</html>

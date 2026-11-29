@@ -1,0 +1,14 @@
+name = "ssl-checker-api"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+workers_dev = true
+preview_urls = false
+
+[observability]
+enabled = true
+
+# 60 checks / minute / client IP
+[[ratelimits]]
+name = "RL"
+namespace_id = "5511"
+simple = { limit = 60, period = 60 }

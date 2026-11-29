@@ -1,0 +1,17 @@
+{
+  "name": "opus55-ssl-checker",
+  "private": true,
+  "type": "module",
+  "description": "SSL/TLS certificate checker PWA + Cloudflare Worker API",
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "icons": "node scripts/icons.mjs",
+    "test": "node --test test/*.test.js worker/test/*.test.js",
+    "serve": "node scripts/serve.mjs",
+    "deploy:api": "cd worker && wrangler deploy"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

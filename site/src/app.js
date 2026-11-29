@@ -1,0 +1,412 @@
+import { parseInput } from './parse.js';
+import { diagnose, WARN_DAYS, CRIT_DAYS, DAY } from './diagnose.js';
+import { makeT } from './i18n.js';
+
+const API = 'https://ssl-checker-api.6u.workers.dev';
+const CONCURRENCY = 4;
+const STORE_KEY = 'sslchk:q';
+const SAMPLE = 'www.digicert.com\ngithub.com\nexpired.badssl.com\nwrong.host.badssl.com\nincomplete-chain.badssl.com\nrevoked.badssl.com\nself-signed.badssl.com';
+
+const lang = document.documentElement.lang === 'en' ? 'en' : 'ja';
+const t = makeT(lang);
+const $ = (s) => document.getElementById(s);
+const els = {
+  form: $('f'), q: $('q'), detect: $('detect'), go: $('go'), sample: $('sample'), clear: $('clear'),
+  results: $('results'), status: $('status'), progress: $('progress'), filters: $('filters'),
+  sort: $('sort'), list: $('list'), recheck: $('recheck'), share: $('share'), csv: $('csv'),
+  tpl: $('tpl-card'),
+};
+
+/** @type {Map<string, {host:string, idx:number, state:'loading'|'done', data?:object, dx?:object, error?:string, el:HTMLElement}>} */
+let items = new Map();
+let filter = 'all';
+let runId = 0;
+
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+};
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k instanceof Node ? k : String(k));
+  return e;
+}
+
+const fmtDate = (iso) => {
+  const d = new Date(iso);
+  return Number.isNaN(+d) ? '-' : d.toLocaleDateString(lang === 'ja' ? 'ja-JP' : 'en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+};
+const fmtDateTime = (iso) => new Date(iso).toLocaleString(lang === 'ja' ? 'ja-JP' : 'en-US');
+
+// ---------- input ----------
+function updateDetect() {
+  const v = els.q.value;
+  if (!v.trim()) { els.detect.textContent = t('in.hint'); return null; }
+  const p = parseInput(v);
+  els.detect.textContent = '';
+  if (!p.hosts.length) { els.detect.textContent = t('in.none'); return p; }
+  els.detect.append(el('b', { text: t('in.detected', { n: p.hosts.length }) }));
+  if (p.mode === 'extract') els.detect.append(' ', t('in.mode.extract'));
+  if (p.truncated) els.detect.append(' ', t('in.truncated', { n: p.truncated }));
+  els.detect.append(': ', p.hosts.slice(0, 6).join(', ') + (p.hosts.length > 6 ? ' …' : ''));
+  return p;
+}
+
+let detectTimer;
+els.q.addEventListener('input', () => {
+  clearTimeout(detectTimer);
+  detectTimer = setTimeout(() => { updateDetect(); store.set(STORE_KEY, els.q.value.slice(0, 20000)); }, 150);
+});
+els.q.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); els.form.requestSubmit(); }
+});
+els.sample.addEventListener('click', () => { els.q.value = SAMPLE; updateDetect(); store.set(STORE_KEY, SAMPLE); els.q.focus(); });
+els.clear.addEventListener('click', () => { els.q.value = ''; updateDetect(); store.set(STORE_KEY, ''); els.q.focus(); });
+els.form.addEventListener('submit', (e) => { e.preventDefault(); run(); });
+
+// ---------- checking ----------
+async function fetchCheck(host, signalRun) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let res;
+    try {
+      res = await fetch(`${API}/check?host=${encodeURIComponent(host)}`, { signal: AbortSignal.timeout(45000) });
+    } catch (e) {
+      if (!navigator.onLine) throw new Error(t('err.offline'));
+      if (attempt < 1) continue;
+      throw new Error(t('err.api', { detail: e.name === 'TimeoutError' ? 'timeout' : (e.message || 'network') }));
+    }
+    if (signalRun !== runId) return null;
+    if (res.status === 429) {
+      const wait = Math.min(60, +res.headers.get('retry-after') || 20);
+      if (attempt < 2) { await new Promise((r) => setTimeout(r, wait * 1000)); continue; }
+      throw new Error(t('err.rate'));
+    }
+    if (res.status === 400) throw new Error(t('err.invalid'));
+    if (!res.ok) throw new Error(t('err.api', { detail: `HTTP ${res.status}` }));
+    return res.json();
+  }
+  throw new Error(t('err.rate'));
+}
+
+async function run(hostsOverride) {
+  const p = hostsOverride ? { hosts: hostsOverride } : updateDetect();
+  if (!p || !p.hosts.length) { els.q.focus(); return; }
+  const my = ++runId;
+  items = new Map();
+  els.list.textContent = '';
+  els.results.hidden = false;
+  filter = 'all';
+  p.hosts.forEach((host, idx) => {
+    const it = { host, idx, state: 'loading', el: makeCard(host) };
+    items.set(host, it);
+    els.list.append(it.el);
+    render(it);
+  });
+  els.go.disabled = true;
+  updateUrl(p.hosts);
+  updateSummary();
+  if (!hostsOverride) els.results.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+
+  const queue = [...items.values()];
+  const worker = async () => {
+    while (queue.length && my === runId) {
+      const it = queue.shift();
+      await checkOne(it, my);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker));
+  if (my === runId) {
+    els.go.disabled = false;
+    updateSummary();
+  }
+}
+
+async function checkOne(it, my) {
+  it.state = 'loading'; it.error = null; render(it);
+  try {
+    const data = await fetchCheck(it.host, my);
+    if (my !== runId || !data) return;
+    it.data = data;
+    it.dx = diagnose(data);
+  } catch (e) {
+    if (my !== runId) return;
+    it.error = e.message;
+  }
+  it.state = 'done';
+  render(it);
+  updateSummary();
+}
+
+// ---------- rendering ----------
+function makeCard(host) {
+  const li = els.tpl.content.firstElementChild.cloneNode(true);
+  li.querySelector('.host').textContent = host;
+  const btn = li.querySelector('.more');
+  const id = `d-${Math.random().toString(36).slice(2, 9)}`;
+  li.querySelector('.detail').id = id;
+  btn.setAttribute('aria-controls', id);
+  btn.querySelector('.vh').textContent = `${t('act.details')}: ${host}`;
+  btn.addEventListener('click', () => {
+    const open = btn.getAttribute('aria-expanded') !== 'true';
+    btn.setAttribute('aria-expanded', String(open));
+    const d = li.querySelector('.detail');
+    d.hidden = !open;
+    if (open) renderDetail(items.get(host), d);
+  });
+  return li;
+}
+
+function levelOf(it) {
+  if (it.state === 'loading') return 'loading';
+  if (it.error) return 'error';
+  return it.dx.level;
+}
+
+function render(it) {
+  const li = it.el;
+  const lvl = levelOf(it);
+  li.className = `item ${lvl}`;
+  const ring = li.querySelector('.ring');
+  const b = ring.querySelector('b');
+  const small = ring.querySelector('small');
+  const arc = ring.querySelector('.arc');
+  const verdict = li.querySelector('.verdict');
+  const meta = li.querySelector('.meta');
+  meta.textContent = '';
+  verdict.textContent = '';
+
+  if (lvl === 'loading') {
+    b.textContent = ''; small.textContent = '';
+    verdict.textContent = t('st.checking');
+    arc.style.strokeDashoffset = '';
+    return;
+  }
+  if (it.error) {
+    b.textContent = '!'; small.textContent = '';
+    arc.style.strokeDashoffset = '0';
+    verdict.textContent = it.error;
+    return;
+  }
+  const { dx, data } = it;
+  const leaf = data.chain && data.chain[0];
+  const days = dx.days;
+  if (days === null) {
+    b.textContent = t('days.na'); small.textContent = '';
+    arc.style.strokeDashoffset = dx.level === 'error' ? '0' : '119.38';
+  } else {
+    b.textContent = String(days < 0 ? 0 : days);
+    small.textContent = t('days.unit');
+    const total = Math.max(1, (Date.parse(leaf.notAfter) - Date.parse(leaf.notBefore)) / DAY);
+    const frac = Math.min(1, Math.max(0, days / total));
+    arc.style.strokeDashoffset = String(119.38 * (1 - frac));
+  }
+  verdict.append(t(dx.headline));
+  if (days !== null && days < 0) verdict.append(el('span', { class: 'badge error', text: t('badge.expired') }));
+  else if (days !== null && days <= WARN_DAYS) verdict.append(el('span', { class: `badge ${days <= CRIT_DAYS ? 'error' : 'warn'}`, text: t('days.left', { n: days }) }));
+
+  if (leaf) {
+    const parts = [];
+    parts.push(`${t('card.expires')}: ${fmtDate(leaf.notAfter)}`);
+    const iss = leaf.issuer?.O || leaf.issuer?.CN;
+    if (iss) parts.push(`${t('card.issuer')}: ${iss}`);
+    if (leaf.fromCT) parts.push(t('card.estimate'));
+    meta.textContent = parts.join(' · ');
+  }
+  if (dx.chromeError) {
+    meta.append(document.createElement('br'), el('span', { class: 'code', text: dx.chromeError }));
+  }
+  // Keep open detail panels fresh after a re-check.
+  const d = li.querySelector('.detail');
+  if (!d.hidden) renderDetail(it, d);
+}
+
+const ICON = { ok: '✓', warn: '!', error: '✕', info: 'i' };
+
+function checkText(c) {
+  const p = { ...(c.params || {}) };
+  if (p.date) p.date = fmtDate(p.date);
+  if (c.key === 'chain.incomplete') p.missing = p.missing ? ` (${p.missing})` : '';
+  if (c.key === 'dns.ok' && p.cname) p.ips = `${p.ips} (CNAME: ${p.cname})`;
+  return t(c.key, p);
+}
+
+function kv(rows) {
+  const dl = el('dl', { class: 'kv' });
+  for (const [k, v] of rows) if (v != null && v !== '') dl.append(el('dt', { text: k }), el('dd', { text: v }));
+  return dl;
+}
+
+function renderDetail(it, box) {
+  box.textContent = '';
+  if (!it || it.state === 'loading') { box.append(el('p', { text: t('st.checking') })); return; }
+  if (it.error) { box.append(el('p', { text: it.error })); appendActions(it, box); return; }
+  const { dx, data } = it;
+  const ul = el('ul', { class: 'checks' });
+  for (const c of dx.checks) {
+    ul.append(el('li', null, el('span', { class: `ic ${c.level}`, 'aria-hidden': 'true', text: ICON[c.level] }),
+      el('span', null, el('span', { class: 'vh', text: `${t(c.level === 'info' ? 'sum.all' : `sum.${c.level}`)}: ` }), checkText(c))));
+  }
+  box.append(ul);
+
+  const chain = data.chain || [];
+  if (chain.length) {
+    const ol = el('ol', { class: 'chain', 'aria-label': t('d.chain') });
+    chain.forEach((c, i) => {
+      const role = i === 0 ? t('d.server') : (c.selfIssued ? t('d.root') : t('d.inter'));
+      const rows = [
+        [t('d.subject'), c.subjectString],
+        [t('d.issuer'), c.issuerString],
+        [t('d.valid'), `${fmtDateTime(c.notBefore)} – ${fmtDateTime(c.notAfter)}`],
+      ];
+      if (i === 0) {
+        rows.push([t('d.sans'), (c.sans || []).join(', ')]);
+        if (c.policy) rows.push([t('d.type'), c.policy]);
+      }
+      rows.push(
+        [t('d.serial'), c.serial],
+        [t('d.key'), c.keyType ? `${c.keyType}${c.keyBits ? ` ${c.keyBits} bit` : ''}` : ''],
+        [t('d.sig'), c.sigAlg],
+        [t('d.sha1'), c.sha1],
+        [t('d.sha256'), c.sha256],
+      );
+      ol.append(el('li', null, el('h4', { text: role + (c.fromCT ? ` · ${t('card.estimate')} (${c.fromCT})` : '') }), kv(rows)));
+    });
+    box.append(ol);
+  }
+
+  const rev = data.revocation || {};
+  const extra = [
+    [t('d.ocspStaple'), rev.staple?.status],
+    [t('d.ocsp'), rev.ocsp?.status],
+    [t('d.crl'), rev.crl?.status],
+    [t('d.reneg'), data.tls?.ok ? t(data.tls.secureRenegotiation ? 'd.yes' : 'd.no') : ''],
+    ['HSTS', data.https?.hsts || ''],
+    ['Server', data.https?.server || ''],
+    [t('d.checked'), fmtDateTime(data.checkedAt)],
+    [t('d.ms'), data.ms != null ? `${data.ms} ms` : ''],
+  ];
+  box.append(el('div', { class: 'chain' }, el('div', { style: 'background:var(--sf2);border-radius:14px;padding:10px 12px;font-size:13px' }, kv(extra))));
+  appendActions(it, box);
+}
+
+function appendActions(it, box) {
+  const recheck = el('button', { type: 'button', class: 'btn text sm', text: t('act.recheck') });
+  recheck.addEventListener('click', () => checkOne(it, runId));
+  box.append(el('div', { class: 'dactions' },
+    recheck,
+    el('a', { href: `https://${it.host}/`, target: '_blank', rel: 'noopener noreferrer', text: t('act.open') })));
+}
+
+// ---------- summary / filters / sorting ----------
+function counts() {
+  const c = { all: 0, ok: 0, warn: 0, error: 0, loading: 0 };
+  for (const it of items.values()) { c.all++; c[levelOf(it)]++; }
+  return c;
+}
+
+function updateSummary() {
+  const c = counts();
+  const done = c.all - c.loading;
+  els.progress.hidden = c.loading === 0;
+  els.progress.firstElementChild.style.width = `${c.all ? (done / c.all) * 100 : 0}%`;
+  els.status.textContent = c.loading ? `${t('st.checking')} ${t('st.progress', { done, n: c.all })}` : t('st.done', { n: c.all });
+  els.filters.textContent = '';
+  for (const k of ['all', 'ok', 'warn', 'error']) {
+    const b = el('button', { type: 'button', class: `chip ${k}`, 'aria-pressed': String(filter === k) }, t(`sum.${k}`), ' ', el('i', { text: String(c[k]) }));
+    b.addEventListener('click', () => { filter = k; applyView(); updateSummary(); });
+    els.filters.append(b);
+  }
+  applyView();
+}
+
+const SEV = { error: 0, warn: 1, loading: 2, ok: 3 };
+function applyView() {
+  const arr = [...items.values()];
+  const mode = els.sort.value;
+  arr.sort((a, b) => {
+    if (mode === 'days') {
+      const da = a.dx?.days ?? (a.error || a.dx ? -1e9 : 1e9);
+      const db = b.dx?.days ?? (b.error || b.dx ? -1e9 : 1e9);
+      return da - db || a.idx - b.idx;
+    }
+    if (mode === 'status') return SEV[levelOf(a)] - SEV[levelOf(b)] || (a.dx?.days ?? 1e9) - (b.dx?.days ?? 1e9) || a.idx - b.idx;
+    return a.idx - b.idx;
+  });
+  for (const it of arr) {
+    it.el.hidden = !(filter === 'all' || levelOf(it) === filter);
+    els.list.append(it.el);
+  }
+}
+els.sort.addEventListener('change', applyView);
+els.recheck.addEventListener('click', () => { const hosts = [...items.keys()]; if (hosts.length) run(hosts); });
+
+function toast(msg) {
+  const d = el('div', { class: 'toast', role: 'status', text: msg });
+  document.body.append(d);
+  setTimeout(() => d.remove(), 2000);
+}
+
+function shareUrl(hosts) {
+  const u = new URL(location.href);
+  u.search = '';
+  u.hash = '';
+  u.searchParams.set('d', hosts.join(','));
+  return u.toString();
+}
+function updateUrl(hosts) {
+  try { history.replaceState(null, '', shareUrl(hosts)); } catch { /* ignore */ }
+}
+
+els.share.addEventListener('click', async () => {
+  const url = shareUrl([...items.keys()]);
+  try {
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ title: 'SSL Checker', url });
+    else { await navigator.clipboard.writeText(url); toast(t('act.copied')); }
+  } catch { /* user cancelled */ }
+});
+
+const csvCell = (v) => {
+  let s = String(v ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // CSV formula injection guard
+  return `"${s.replace(/"/g, '""')}"`;
+};
+els.csv.addEventListener('click', () => {
+  const head = ['host', 'status', 'days_left', 'not_after', 'issuer', 'chrome_error', 'summary', 'source'];
+  const rows = [head.map(csvCell).join(',')];
+  for (const it of [...items.values()].sort((a, b) => a.idx - b.idx)) {
+    const leaf = it.data?.chain?.[0];
+    rows.push([
+      it.host, levelOf(it), it.dx?.days ?? '', leaf?.notAfter || '', leaf?.issuer?.O || leaf?.issuer?.CN || '',
+      it.dx?.chromeError || '', it.error || (it.dx ? t(it.dx.headline) : ''), leaf?.fromCT ? 'ct' : (leaf ? 'tls' : ''),
+    ].map(csvCell).join(','));
+  }
+  const blob = new Blob(['﻿' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = el('a', { href: URL.createObjectURL(blob), download: `ssl-check-${new Date().toISOString().slice(0, 10)}.csv` });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
+// ---------- boot ----------
+(function boot() {
+  const sp = new URLSearchParams(location.search);
+  // ?d= (share link), ?text= / ?url= (Web Share Target)
+  const shared = [sp.get('d'), sp.get('text'), sp.get('url'), sp.get('title')].filter(Boolean).join('\n');
+  if (shared) {
+    els.q.value = sp.get('d') ? sp.get('d').split(',').join('\n') : shared;
+    const p = updateDetect();
+    if (p && p.hosts.length) run();
+  } else {
+    const saved = store.get(STORE_KEY);
+    if (saved) { els.q.value = saved; updateDetect(); }
+  }
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    addEventListener('load', () => navigator.serviceWorker.register(new URL('sw.js', import.meta.url)).catch(() => {}));
+  }
+})();
