@@ -54,3 +54,24 @@ test('probe failure without cert data is never reported as fine', () => {
   const d = diagnose({ ...base(), chain: undefined, revocation: undefined, chainInfo: undefined, tls: { ok: false, code: 'timeout' } }, NOW);
   assert.equal(d.level, 'warn'); assert.equal(d.headline, 'v.partial'); assert.equal(d.days, null);
 });
+test('unregistered domain is the headline for NXDOMAIN', () => {
+  const d = diagnose({ host: 'nope.com', dns: { ok: false, status: 'NXDOMAIN' }, domain: { domain: 'nope.com', registered: false } }, NOW);
+  assert.equal(d.headline, 'v.unregistered'); assert.equal(d.chromeError, 'ERR_NAME_NOT_RESOLVED'); assert.equal(d.checks[0].id, 'dns');
+});
+test('serverHold / redemption / expired domains', () => {
+  const mk = (dom) => diagnose({ host: 'x.com', dns: { ok: false, status: 'NXDOMAIN' }, domain: { domain: 'x.com', registered: true, ...dom } }, NOW);
+  assert.equal(mk({ statuses: ['serverHold'], expires: '2027-01-01T00:00:00Z' }).headline, 'v.hold');
+  assert.equal(mk({ statuses: ['redemptionPeriod'] }).headline, 'v.domexpired');
+  assert.equal(mk({ statuses: [], expires: '2026-11-01T00:00:00Z' }).headline, 'v.domexpired');
+});
+test('DNSSEC failure and lame delegation', () => {
+  assert.equal(diagnose({ host: 'x.org', dns: { ok: false, status: 'SERVFAIL', dnssecBroken: true } }, NOW).headline, 'v.dnssec');
+  const d = diagnose({ host: 'x.org', dns: { ok: false, status: 'SERVFAIL' }, domain: { domain: 'x.org', registered: true, statuses: [], expires: '2028-01-01T00:00:00Z' },
+    delegation: { servers: [{ name: 'ns1.x.net', status: 'lame' }, { name: 'ns2.x.net', status: 'unresolvable' }], dnsNs: [] } }, NOW);
+  assert.equal(d.headline, 'v.ns');
+});
+test('healthy site with domain expiring soon', () => {
+  const d = diagnose(base({}, { domain: { domain: 'example.com', registered: true, statuses: [], expires: '2026-12-10T00:00:00Z' },
+    delegation: { servers: [{ name: 'a', status: 'ok', serial: 1 }], dnsNs: ['a'], nsMatch: true } }), NOW);
+  assert.equal(d.level, 'warn'); assert.equal(d.headline, 'v.domsoon'); assert.equal(d.domainDays, 11);
+});

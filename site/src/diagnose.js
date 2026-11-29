@@ -28,7 +28,9 @@ export function diagnose(r, now = Date.now()) {
 
   // --- DNS ---
   const dns = r.dns || {};
+  let domainDays = null;
   if (!dns.ok) {
+    domainChecks(true);
     if (dns.status === 'NXDOMAIN') add('dns', 'error', 'dns.nxdomain');
     else if (dns.status === 'SERVFAIL') add('dns', 'error', 'dns.servfail');
     else if (dns.status === 'NOERROR') add('dns', 'error', 'dns.norecord');
@@ -146,7 +148,56 @@ export function diagnose(r, now = Date.now()) {
   if (r.http && r.http.ok && !r.http.redirectsToHttps && !hardFail) add('redir', 'info', 'redir.none');
   if (httpsWorks && !https.hsts && !hardFail && https.status < 400) add('hsts', 'info', 'hsts.none');
 
+  domainChecks(false);
   return finish();
+
+  /** Registration (RDAP/WHOIS), delegation and DNSSEC. `dnsFailed` decides whether these explain an outage. */
+  function domainChecks(dnsFailed) {
+    const NR = dnsFailed ? 'ERR_NAME_NOT_RESOLVED' : null;
+    if (dns.dnssecBroken === true) { add('dnssec', 'error', 'dnssec.broken'); fail(NR, 'v.dnssec'); }
+    else if (dns.ad) add('dnssec', 'ok', 'dnssec.ok');
+
+    const dom = r.domain;
+    if (dom && dom.registered === false) {
+      if (dnsFailed) { add('dom', 'error', 'dom.unregistered', { domain: dom.domain }); fail(NR, 'v.unregistered'); }
+      else add('dom', 'info', 'dom.unknown');
+    } else if (dom && dom.registered) {
+      const st = (dom.statuses || []).map((x) => x.toLowerCase());
+      const has = (...k) => k.some((x) => st.includes(x.toLowerCase()));
+      const list = (dom.statuses || []).join(', ');
+      domainDays = dom.expires ? daysLeft(dom.expires, now) : null;
+      if (has('serverHold', 'clientHold')) { add('dom', 'error', 'dom.hold', { status: list }); fail(NR, 'v.hold'); }
+      else if (has('redemptionPeriod')) { add('dom', 'error', 'dom.redemption'); fail(NR, 'v.domexpired'); }
+      else if (has('pendingDelete', 'deleted')) { add('dom', 'error', 'dom.pendingDelete'); fail(NR, 'v.domexpired'); }
+      else if (has('suspended', 'toBeSuspended')) { add('dom', 'error', 'dom.suspended', { status: list }); fail(NR, 'v.hold'); }
+      else if (has('inactive')) { add('dom', 'error', 'dom.inactive'); fail(NR, 'v.ns'); }
+      if (domainDays !== null && domainDays < 0) { add('domexp', 'error', 'dom.expired', { date: dom.expires, days: -domainDays }); fail(NR, 'v.domexpired'); }
+      else if (domainDays !== null && domainDays <= WARN_DAYS) add('domexp', 'warn', 'dom.soon', { date: dom.expires, days: domainDays });
+      else if (domainDays !== null) add('domexp', 'ok', 'dom.ok', { domain: dom.domain, date: dom.expires, days: domainDays });
+      else add('domexp', 'ok', 'dom.okNoDate', { domain: dom.domain });
+    } else if (dom) add('dom', 'info', 'dom.unknown');
+
+    const del = r.delegation;
+    if (del && !(dom && dom.registered === false)) {
+      const sv = (del.servers || []);
+      const tested = sv.filter((x) => !['skipped', 'private'].includes(x.status));
+      const by = (st) => tested.filter((x) => x.status === st).map((x) => x.name);
+      if (!sv.length && !(del.dnsNs || []).length) { add('ns', 'error', 'ns.none'); fail(NR, 'v.ns'); }
+      else {
+        const ok = by('ok'), unres = by('unresolvable'), lame = [...by('lame'), ...by('error')], tout = by('timeout');
+        if (tested.length && !ok.length && (unres.length || lame.length)) {
+          add('ns', 'error', 'ns.alllame', { ns: [...unres, ...lame].join(', ') }); fail(NR, 'v.ns');
+        } else {
+          if (unres.length) add('ns', 'warn', 'ns.unresolvable', { ns: unres.join(', ') });
+          if (lame.length) add('ns', 'warn', 'ns.lame', { ns: lame.join(', ') });
+          if (tout.length && !ok.length) add('ns', 'info', 'ns.tcp', { ns: tout.join(', ') });
+          if (ok.length) add('ns', 'ok', 'ns.ok', { n: ok.length, ns: ok.slice(0, 4).join(', ') + (ok.length > 4 ? ' …' : '') });
+          else if (!tested.length) add('ns', 'info', 'ns.skipped', { ns: sv.map((x) => x.name).slice(0, 4).join(', ') });
+        }
+        if (del.nsMatch === false) add('nsmatch', 'warn', 'ns.mismatch', { missing: (del.missingInZone || []).join(', '), dns: (del.dnsNs || []).join(', ') });
+      }
+    }
+  }
 
   function finish() {
     let level = 'ok';
@@ -154,12 +205,16 @@ export function diagnose(r, now = Date.now()) {
     if (hardFail) level = 'error';
     if (!headline) {
       const warns = checks.filter((c) => c.level === 'warn');
-      if (level === 'warn' && warns.every((c) => c.id === 'exp')) headline = 'v.soon';
+      if (level === 'warn' && warns.every((c) => c.id === 'exp' || c.id === 'domexp') && warns.some((c) => c.id === 'exp')) headline = 'v.soon';
+      else if (level === 'warn' && warns.every((c) => c.id === 'domexp')) headline = 'v.domsoon';
       else if (level === 'warn' && warns.some((c) => c.id === 'cert')) headline = 'v.partial';
       else if (level === 'warn' && warns.some((c) => c.id === 'chain')) headline = 'v.chain';
       else if (level === 'warn') headline = 'v.warn';
       else headline = 'v.ok';
     }
-    return { level, days, chromeError, headline, checks };
+    const ORDER = ['dns', 'dnssec', 'dom', 'domexp', 'ns', 'nsmatch'];
+    const rank = (c) => { const i = ORDER.indexOf(c.id); return i < 0 ? ORDER.length : i; };
+    checks.sort((a, b) => rank(a) - rank(b)); // stable: everything else keeps its order
+    return { level, days, chromeError, headline, checks, domainDays, domainExpires: r.domain?.expires || null };
   }
 }

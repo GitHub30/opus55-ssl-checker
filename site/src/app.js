@@ -247,6 +247,12 @@ function render(it) {
     if (leaf.fromCT) parts.push(t('card.estimate'));
     meta.textContent = parts.join(' · ');
   }
+  if (dx.domainExpires) {
+    const dd = dx.domainDays;
+    const txt = `${t('card.domain')}: ${fmtDate(dx.domainExpires)}`;
+    if (meta.textContent) meta.append(document.createElement('br'));
+    meta.append(dd !== null && dd <= WARN_DAYS ? el('strong', { class: dd < 0 || dd <= CRIT_DAYS ? 'dom-crit' : 'dom-warn', text: `${txt} (${t('days.left', { n: Math.max(0, dd) })})` }) : txt);
+  }
   if (dx.chromeError) {
     meta.append(document.createElement('br'), el('span', { class: 'code', text: dx.chromeError }));
   }
@@ -282,6 +288,24 @@ function renderDetail(it, box) {
       el('span', null, el('span', { class: 'vh', text: `${t(c.level === 'info' ? 'sum.all' : `sum.${c.level}`)}: ` }), checkText(c))));
   }
   box.append(ul);
+
+  const dom = data.domain;
+  const del = data.delegation;
+  if (dom || del) {
+    const nsLine = (del?.servers || []).map((x) => `${x.name} [${x.status === 'ok' ? `OK, SOA ${x.serial}` : x.status}]`).join('\n');
+    const rows = [
+      [t('d.domain'), dom?.domain || del?.domain],
+      [t('d.registrar'), dom?.registrar],
+      [t('d.created'), dom?.created ? fmtDate(dom.created) : ''],
+      [t('d.domExpires'), dom?.expires ? fmtDate(dom.expires) : ''],
+      [t('d.domStatus'), (dom?.statuses || []).join(', ')],
+      [t('d.dnssec'), dom?.dnssec == null ? (data.dns?.ad ? t('d.yes') : '') : t(dom.dnssec ? 'd.yes' : 'd.no')],
+      [t('d.nsRegistry'), nsLine || (dom?.nameservers || []).join('\n')],
+      [t('d.nsDns'), (del?.dnsNs || []).join('\n')],
+      [t('d.source'), dom ? (dom.source === 'whois' ? `WHOIS (${dom.server})` : dom.source === 'rdap' ? 'RDAP' : (dom.error || '')) : ''],
+    ];
+    box.append(el('ol', { class: 'chain', 'aria-label': t('d.domain') }, el('li', null, el('h4', { text: t('d.domain') }), kv(rows))));
+  }
 
   const chain = data.chain || [];
   if (chain.length) {
@@ -415,13 +439,14 @@ const csvCell = (v) => {
   return `"${s.replace(/"/g, '""')}"`;
 };
 els.csv.addEventListener('click', () => {
-  const head = ['host', 'status', 'days_left', 'not_after', 'issuer', 'chrome_error', 'summary', 'source'];
+  const head = ['host', 'status', 'days_left', 'not_after', 'issuer', 'chrome_error', 'summary', 'source', 'domain', 'domain_expires', 'domain_days_left', 'domain_status', 'registrar'];
   const rows = [head.map(csvCell).join(',')];
   for (const it of [...items.values()].sort((a, b) => a.idx - b.idx)) {
     const leaf = it.data?.chain?.[0];
     rows.push([
       it.host, levelOf(it), it.dx?.days ?? '', leaf?.notAfter || '', leaf?.issuer?.O || leaf?.issuer?.CN || '',
       it.dx?.chromeError || '', it.error || (it.dx ? t(it.dx.headline) : ''), leaf?.fromCT ? 'ct' : (leaf ? 'tls' : ''),
+      it.data?.domain?.domain || '', it.data?.domain?.expires || '', it.dx?.domainDays ?? '', (it.data?.domain?.statuses || []).join(' '), it.data?.domain?.registrar || '',
     ].map(csvCell).join(','));
   }
   const blob = new Blob(['﻿' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' });

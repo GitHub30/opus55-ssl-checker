@@ -112,6 +112,8 @@
     <table>
       <thead><tr><th scope="col">{{checks.th1}}</th><th scope="col">{{checks.th2}}</th></tr></thead>
       <tbody>
+        <tr><td>{{checks.domain}}</td><td><code>ERR_NAME_NOT_RESOLVED</code></td></tr>
+        <tr><td>{{checks.ns}}</td><td><code>ERR_NAME_NOT_RESOLVED</code></td></tr>
         <tr><td>{{checks.dns}}</td><td><code>ERR_NAME_NOT_RESOLVED</code></td></tr>
         <tr><td>{{checks.conn}}</td><td><code>ERR_CONNECTION_REFUSED</code> / <code>ERR_CONNECTION_TIMED_OUT</code></td></tr>
         <tr><td>{{checks.proto}}</td><td><code>ERR_SSL_PROTOCOL_ERROR</code> / <code>ERR_SSL_VERSION_OR_CIPHER_MISMATCH</code></td></tr>

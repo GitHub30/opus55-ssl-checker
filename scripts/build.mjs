@@ -43,7 +43,7 @@ async function bundle(code) {
 
 function jsonLd(l, d) {
   const url = pageUrl(l);
-  const faq = [1, 2, 3, 4, 5, 6].map((i) => ({
+  const faq = [1, 2, 3, 4, 5, 6, 7].map((i) => ({
     '@type': 'Question', name: d[`faq.q${i}`], acceptedAnswer: { '@type': 'Answer', text: d[`faq.a${i}`] },
   }));
   return {
@@ -66,7 +66,7 @@ function jsonLd(l, d) {
         offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
         image: ogImage(l),
         screenshot: `${SITE_URL}screenshots/wide.png`,
-        featureList: ['dns', 'conn', 'proto', 'date', 'name', 'trust', 'rev', 'weak'].map((k) => d[`checks.${k}`]),
+        featureList: ['domain', 'ns', 'dns', 'conn', 'proto', 'date', 'name', 'trust', 'rev', 'weak'].map((k) => d[`checks.${k}`]),
         sameAs: [REPO],
       },
       {
@@ -111,7 +111,7 @@ for (const l of LANGS) {
     ogLocaleAlt: LANGS.filter((x) => x !== l).map((x) => `<meta property="og:locale:alternate" content="${x.og}">`).join('\n'),
     langLinks: LANGS.map((x) => `<li><a href="${base}${x.dir || './'}" hreflang="${x.html}" lang="${x.html}"${x === l ? ' aria-current="page"' : ''}>${esc(x.name)}</a></li>`).join(''),
     jsonld: JSON.stringify(jsonLd(l, d)).replace(/</g, '\\u003c'),
-    faqHtml: [1, 2, 3, 4, 5, 6].map((i) => `<details><summary>${esc(d[`faq.q${i}`])}</summary><p>${esc(d[`faq.a${i}`])}</p></details>`).join('\n    '),
+    faqHtml: [1, 2, 3, 4, 5, 6, 7].map((i) => `<details><summary>${esc(d[`faq.q${i}`])}</summary><p>${esc(d[`faq.a${i}`])}</p></details>`).join('\n    '),
   };
   const html = template.replace(/\{\{([\w.]+)\}\}/g, (m, k) => {
     if (k in raw) return raw[k];
@@ -184,10 +184,12 @@ ${LANGS.map((x) => `- [SSL Checker (${x.name})](${pageUrl(x)})`).join('\n')}
 
 ## Public JSON API
 - \`GET ${API_ORIGIN}/check?host=example.com\` (optional \`:port\`, e.g. \`example.com:8443\`)
-- Returns: dns {ok,status,a,aaaa,cname}, tls {ok,version,cipher,code,error}, chain[] {subject,issuer,notBefore,notAfter,sans,serial,sha256,keyType,keyBits,sigAlg,hostMatch}, chainInfo {complete,ordered}, revocation {staple,ocsp,crl}, https {ok,status,error,hsts}, http {redirectsToHttps}.
+- Returns: domain {domain,source,registered,registrar,created,expires,statuses,nameservers,dnssec}, delegation {registryNs,dnsNs,nsMatch,servers[{name,ips,status,aa,serial}]}, dns {ok,status,a,aaaa,cname,ad,dnssecBroken}, tls {ok,version,cipher,code,error}, chain[] {subject,issuer,notBefore,notAfter,sans,serial,sha256,keyType,keyBits,sigAlg,hostMatch}, chainInfo {complete,ordered}, revocation {staple,ocsp,crl}, https {ok,status,error,hsts}, http {redirectsToHttps}.
 - Rate limit: 60 requests per minute per IP.
 
 ## Checks and the Chrome error each one explains
+- Domain registration via RDAP (WHOIS fallback, incl. JPRS for .jp): registered / expired / serverHold / clientHold / redemptionPeriod / pendingDelete, registrar and expiry date → ERR_NAME_NOT_RESOLVED
+- Delegation: every nameserver queried directly over TCP/53 for an authoritative SOA (lame delegation, unresolvable NS, registry-vs-zone NS mismatch); DNSSEC validation failure (SERVFAIL that disappears with CD=1) → ERR_NAME_NOT_RESOLVED
 - DNS resolution → ERR_NAME_NOT_RESOLVED
 - TCP connect to port 443 → ERR_CONNECTION_REFUSED / ERR_CONNECTION_TIMED_OUT
 - TLS 1.2+ handshake → ERR_SSL_PROTOCOL_ERROR / ERR_SSL_VERSION_OR_CIPHER_MISMATCH
@@ -199,7 +201,7 @@ ${LANGS.map((x) => `- [SSL Checker (${x.name})](${pageUrl(x)})`).join('\n')}
 - Validity period over 398 days → NET::ERR_CERT_VALIDITY_TOO_LONG
 
 ## FAQ
-${[1, 2, 3, 4, 5, 6].map((i) => `### ${en[`faq.q${i}`]}\n${en[`faq.a${i}`]}\n`).join('\n')}
+${[1, 2, 3, 4, 5, 6, 7].map((i) => `### ${en[`faq.q${i}`]}\n${en[`faq.a${i}`]}\n`).join('\n')}
 ## Notes
 - Hosts behind Cloudflare's proxy cannot be probed with raw TCP from Cloudflare Workers, so their certificate dates are estimated from Certificate Transparency logs (Cert Spotter / crt.sh) and trust is confirmed with a real HTTPS request.
 `);

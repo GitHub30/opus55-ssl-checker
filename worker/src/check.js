@@ -1,5 +1,7 @@
 import { parseCertificate, hostMatches, fingerprints, publicCert, bytesEqual } from './x509.js';
 import { probeTls, TlsProbeError } from './tls.js';
+import { isCloudflareIp } from './cfips.js';
+import { registrableDomain, lookupDomain, checkDelegation, dnssecBroken } from './domain.js';
 import { parseOcspResponse, queryOcsp, queryCrl, safeFetchUrl, readCapped, certIdHashes } from './ocsp.js';
 
 const UA = 'Mozilla/5.0 (compatible; SSLChecker/1.0; +https://github30.github.io/opus55-ssl-checker/)';
@@ -28,7 +30,7 @@ export async function resolveDns(host) {
     const pick = (r, type) => (r.Answer || []).filter((x) => x.type === type).map((x) => x.data);
     const cname = [...new Set([...pick(a, 5), ...pick(aaaa, 5)])].map((s) => s.replace(/\.$/, ''));
     const status = DNS_STATUS[a.Status] || String(a.Status);
-    const out = { status, a: pick(a, 1), aaaa: pick(aaaa, 28), cname, ms: Date.now() - t0 };
+    const out = { status, a: pick(a, 1), aaaa: pick(aaaa, 28), cname, ad: !!a.AD, ms: Date.now() - t0 };
     out.ok = a.Status === 0 && (out.a.length > 0 || out.aaaa.length > 0);
     return out;
   } catch (e) {
@@ -85,16 +87,6 @@ async function fetchCaIssuer(url) {
 
 const firstHttp = (urls) => urls.find((u) => /^https?:\/\//i.test(u));
 
-// Cloudflare's published IPv4 ranges (https://www.cloudflare.com/ips-v4) – workers cannot open raw sockets to these.
-const CF_V4 = ['173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18', '108.162.192.0/18',
-  '190.93.240.0/20', '188.114.96.0/20', '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13',
-  '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22'];
-const ip2n = (ip) => ip.split('.').reduce((a, x) => a * 256 + +x, 0);
-export function isCloudflareIp(ip) {
-  if (ip.includes(':')) return /^(2400:cb00|2606:4700|2803:f800|2405:b500|2405:8100|2a06:98c0|2a06:98c1|2c0f:f248):/i.test(ip);
-  const n = ip2n(ip);
-  return CF_V4.some((c) => { const [b, l] = c.split('/'); const size = 2 ** (32 - +l); const s = ip2n(b); return n >= s && n < s + size; });
-}
 
 
 const sanMatches = (names, host) => names.some((n) => {
@@ -189,8 +181,18 @@ export async function checkHost({ host, port, isIp }, { connect }) {
   const started = Date.now();
   const result = { host, port, checkedAt: new Date().toISOString() };
 
+  // Registration (RDAP/WHOIS) + delegation health run alongside everything else.
+  const domainTask = isIp ? Promise.resolve([null, null]) : (async () => {
+    const reg = registrableDomain(host);
+    const info = await lookupDomain(connect, reg);
+    const deleg = info.registered === false ? null : await checkDelegation(connect, reg, info.nameservers || []);
+    return [info, deleg];
+  })().catch(() => [null, null]);
+
   result.dns = isIp ? { ok: true, status: 'IP', a: [host], aaaa: [], cname: [] } : await resolveDns(host);
   if (!result.dns.ok) {
+    if (result.dns.status === 'SERVFAIL') result.dns.dnssecBroken = await dnssecBroken(host);
+    [result.domain, result.delegation] = await domainTask;
     result.ms = Date.now() - started;
     return result;
   }
@@ -218,6 +220,7 @@ export async function checkHost({ host, port, isIp }, { connect }) {
         result.chain = [ct];
       }
     }
+    [result.domain, result.delegation] = await domainTask;
     result.ms = Date.now() - started;
     return result;
   }
@@ -229,6 +232,7 @@ export async function checkHost({ host, port, isIp }, { connect }) {
     result.tls.ok = false;
     result.tls.code = parsed.length ? 'bad_certificate' : 'no_certificate';
     result.tls.error = parsed.length ? 'Could not parse the server certificate' : 'Server sent no certificate';
+    [result.domain, result.delegation] = await domainTask;
     result.ms = Date.now() - started;
     return result;
   }
@@ -289,6 +293,7 @@ export async function checkHost({ host, port, isIp }, { connect }) {
     sentRoot: chain.length > 1 && chain[chain.length - 1].selfIssued,
     missingIssuer,
   };
+  [result.domain, result.delegation] = await domainTask;
   result.ms = Date.now() - started;
   return result;
 }
