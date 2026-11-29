@@ -1,10 +1,12 @@
 import { parseInput } from './parse.js';
 import { diagnose, WARN_DAYS, CRIT_DAYS, DAY } from './diagnose.js';
+import { diagnoseMail, MAIL_CHIPS } from './maildiag.js';
 import DICT from 'virtual:dict'; // resolved at build time to ./i18n/<lang>.js (one language per bundle)
 
 const API = 'https://ssl-checker-api.6u.workers.dev';
 const CONCURRENCY = 4;
 const STORE_KEY = 'sslchk:q';
+const MAIL_KEY = 'sslchk:mail';
 const SAMPLE = 'www.digicert.com\ngithub.com\nexpired.badssl.com\nwrong.host.badssl.com\nincomplete-chain.badssl.com\nrevoked.badssl.com\nself-signed.badssl.com';
 
 const LOCALE = document.documentElement.dataset.locale || 'ja-JP';
@@ -17,7 +19,7 @@ const $ = (s) => document.getElementById(s);
 const els = {
   form: $('f'), q: $('q'), detect: $('detect'), go: $('go'), sample: $('sample'), clear: $('clear'),
   results: $('results'), status: $('status'), progress: $('progress'), filters: $('filters'),
-  sort: $('sort'), list: $('list'), recheck: $('recheck'), share: $('share'), exportMenu: $('export'),
+  mailOpt: $('mailopt'), sort: $('sort'), list: $('list'), recheck: $('recheck'), share: $('share'), exportMenu: $('export'),
   tpl: $('tpl-card'),
 };
 
@@ -83,11 +85,11 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
   signal.addEventListener('abort', () => { clearTimeout(id); reject(signal.reason); }, { once: true });
 });
 
-async function fetchCheck(host, signalRun, signal) {
+async function fetchApi(path, signalRun, signal) {
   for (let attempt = 0; attempt < 3; attempt++) {
     let res;
     try {
-      res = await fetch(`${API}/check?host=${encodeURIComponent(host)}`, { signal: AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(45000)]) : signal });
+      res = await fetch(`${API}${path}`, { signal: AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(45000)]) : signal });
     } catch (e) {
       if (signal.aborted) return null;
       if (!navigator.onLine) throw new Error(t('err.offline'));
@@ -151,11 +153,32 @@ async function run(hostsOverride) {
   }
 }
 
+const mailEnabled = () => els.mailOpt && els.mailOpt.checked;
+const isIpHost = (h) => /^\d+\.\d+\.\d+\.\d+(:\d+)?$/.test(h);
+
+async function checkMailFor(it, my, signal, selector = '') {
+  const host = it.host.replace(/:\d+$/, '');
+  if (isIpHost(host)) { it.mail = null; renderMail(it); return; }
+  it.mail = { state: 'loading', selector };
+  renderMail(it);
+  try {
+    const q = `/mail?domain=${encodeURIComponent(host)}${selector ? `&selector=${encodeURIComponent(selector)}` : ''}`;
+    const data = await fetchApi(q, my, signal);
+    if (my !== runId || !data) return;
+    it.mail = { state: 'done', data, dx: diagnoseMail(data), selector };
+  } catch (e) {
+    if (my !== runId) return;
+    it.mail = { state: 'error', error: e.message };
+  }
+  renderMail(it);
+}
+
 async function checkOne(it, my, signal = runCtrl.signal) {
   if (it.state === 'loading' && it.started) return; // already in flight
   it.state = 'loading'; it.started = true; it.error = null; render(it); updateSummary();
+  const mailTask = mailEnabled() ? checkMailFor(it, my, signal) : (it.mail = null, renderMail(it), null);
   try {
-    const data = await fetchCheck(it.host, my, signal);
+    const data = await fetchApi(`/check?host=${encodeURIComponent(it.host)}`, my, signal);
     if (my !== runId || !data) return;
     it.data = data;
     it.dx = diagnose(data);
@@ -167,6 +190,29 @@ async function checkOne(it, my, signal = runCtrl.signal) {
   it.started = false;
   render(it);
   updateSummary();
+  await mailTask;
+}
+
+const CHIP_ICON = { ok: '✓', warn: '!', error: '✕', info: '–', na: '–', loading: '…' };
+/** Mail chips on the card (MX / SPF / DKIM / DMARC) + refresh an open details panel. */
+function renderMail(it) {
+  const main = it.el.querySelector('.main');
+  let ul = main.querySelector('.mchips');
+  if (!it.mail) { if (ul) ul.remove(); }
+  else {
+    if (!ul) { ul = el('ul', { class: 'mchips', 'aria-label': t('mail.h') }); main.append(ul); }
+    ul.textContent = '';
+    const m = it.mail;
+    for (const id of MAIL_CHIPS) {
+      const lvl = m.state === 'done' ? m.dx.chips[id] : (m.state === 'loading' ? 'loading' : 'error');
+      const label = id.toUpperCase();
+      ul.append(el('li', { class: lvl, title: m.state === 'error' ? m.error : null },
+        el('span', { 'aria-hidden': 'true', text: CHIP_ICON[lvl] || '' }), label,
+        el('span', { class: 'vh', text: `: ${lvl === 'loading' ? t('mail.loading') : (lvl === 'na' ? '-' : t(lvl === 'info' ? 'lvl.info' : `sum.${lvl}`))}` })));
+    }
+  }
+  const d = it.el.querySelector('.detail');
+  if (!d.hidden && it.state !== 'loading') renderDetail(it, d);
 }
 
 // ---------- rendering ----------
@@ -285,7 +331,7 @@ function renderDetail(it, box) {
   const ul = el('ul', { class: 'checks' });
   for (const c of dx.checks) {
     ul.append(el('li', null, el('span', { class: `ic ${c.level}`, 'aria-hidden': 'true', text: ICON[c.level] }),
-      el('span', null, el('span', { class: 'vh', text: `${t(c.level === 'info' ? 'sum.all' : `sum.${c.level}`)}: ` }), checkText(c))));
+      el('span', null, el('span', { class: 'vh', text: `${t(c.level === 'info' ? 'lvl.info' : `sum.${c.level}`)}: ` }), checkText(c))));
   }
   box.append(ul);
 
@@ -345,7 +391,41 @@ function renderDetail(it, box) {
     [t('d.ms'), data.ms != null ? `${data.ms} ms` : ''],
   ];
   box.append(el('div', { class: 'chain' }, el('div', { style: 'background:var(--sf2);border-radius:14px;padding:10px 12px;font-size:13px' }, kv(extra))));
+  appendMail(it, box);
   appendActions(it, box);
+}
+
+function checkList(list) {
+  const ul = el('ul', { class: 'checks' });
+  for (const c of list) {
+    ul.append(el('li', null, el('span', { class: `ic ${c.level}`, 'aria-hidden': 'true', text: ICON[c.level] }),
+      el('span', null, el('span', { class: 'vh', text: `${t(c.level === 'info' ? 'lvl.info' : `sum.${c.level}`)}: ` }), checkText(c))));
+  }
+  return ul;
+}
+
+function appendMail(it, box) {
+  const m = it.mail;
+  if (!m) return;
+  const sec = el('section', { class: 'mailbox', 'aria-label': t('mail.h') });
+  sec.append(el('h4', { class: 'mailh' }, el('span', { text: t('mail.h') }), m.data ? el('span', { text: t('mail.domain', { domain: m.data.domain }) }) : null));
+  if (m.state === 'loading') sec.append(el('p', { text: t('mail.loading') }));
+  else if (m.state === 'error') sec.append(el('p', { text: t('mail.error', { detail: m.error }) }));
+  else {
+    sec.append(checkList(m.dx.checks));
+    const form = el('form', { class: 'selform' });
+    const input = el('input', { type: 'text', name: 'selector', placeholder: 'selector', 'aria-label': t('dkim.selectorLabel'), autocomplete: 'off', spellcheck: 'false', maxlength: '63' });
+    if (m.selector) input.value = m.selector;
+    form.append(el('label', { class: 'vh', text: t('dkim.selectorLabel') }), el('span', { style: 'font-size:13px;color:var(--mu)', text: `${t('dkim.selectorLabel')}:` }), input,
+      el('button', { type: 'submit', class: 'btn text sm', text: t('dkim.selectorBtn') }));
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const v = input.value.trim().toLowerCase();
+      if (/^[a-z0-9][a-z0-9._-]{0,62}$/.test(v)) checkMailFor(it, runId, runCtrl ? runCtrl.signal : new AbortController().signal, v);
+    });
+    sec.append(form);
+  }
+  box.append(el('div', { class: 'chain' }, el('div', { style: 'background:var(--sf2);border-radius:14px;padding:10px 12px' }, sec)));
 }
 
 function appendActions(it, box) {
@@ -443,7 +523,7 @@ const csvCell = (v) => {
 const sortedItems = () => [...items.values()].sort((a, b) => a.idx - b.idx);
 
 function buildCsv() {
-  const head = ['host', 'status', 'days_left', 'not_after', 'issuer', 'chrome_error', 'summary', 'source', 'domain', 'domain_expires', 'domain_days_left', 'domain_status', 'registrar', 'details'];
+  const head = ['host', 'status', 'days_left', 'not_after', 'issuer', 'chrome_error', 'summary', 'source', 'domain', 'domain_expires', 'domain_days_left', 'domain_status', 'registrar', 'details', 'mail_domain', 'mail_status', 'mx', 'spf', 'dkim', 'dmarc', 'mail_issues'];
   const rows = [head.map(csvCell).join(',')];
   for (const it of sortedItems()) {
     const leaf = it.data?.chain?.[0];
@@ -452,6 +532,10 @@ function buildCsv() {
       it.dx?.chromeError || '', it.error || (it.dx ? t(it.dx.headline) : ''), leaf?.fromCT ? 'ct' : (leaf ? 'tls' : ''),
       it.data?.domain?.domain || '', it.data?.domain?.expires || '', it.dx?.domainDays ?? '', (it.data?.domain?.statuses || []).join(' '), it.data?.domain?.registrar || '',
       (it.dx?.checks || []).filter((c) => c.level !== 'ok').map((c) => `[${c.level}] ${checkText(c)}`).join(' / '),
+      ...(it.mail?.state === 'done'
+        ? [it.mail.data.domain, it.mail.dx.level, ...MAIL_CHIPS.map((k) => it.mail.dx.chips[k]),
+          it.mail.dx.checks.filter((c) => c.level === 'warn' || c.level === 'error').map((c) => `[${c.level}] ${checkText(c)}`).join(' / ')]
+        : ['', it.mail?.state === 'error' ? 'error' : '', '', '', '', '', it.mail?.error || '']),
     ].map(csvCell).join(','));
   }
   return rows.join('\r\n');
@@ -475,6 +559,13 @@ function itemJson(it) {
       daysLeft: it.dx?.domainDays ?? null, statuses: dom.statuses || [], source: dom.source || null,
     } : null,
     checks: (it.dx?.checks || []).map((c) => ({ id: c.id, level: c.level, message: checkText(c) })),
+    mail: it.mail?.state === 'done' ? {
+      domain: it.mail.data.domain,
+      status: it.mail.dx.level,
+      summary: it.mail.dx.chips,
+      checks: it.mail.dx.checks.map((c) => ({ id: c.id, level: c.level, message: checkText(c) })),
+      raw: it.mail.data,
+    } : (it.mail?.state === 'error' ? { error: it.mail.error } : null),
     raw: it.data || null,
   };
 }
@@ -520,6 +611,10 @@ for (const menu of document.querySelectorAll('.langmenu, .xmenu')) {
 
 // ---------- boot ----------
 (function boot() {
+  if (els.mailOpt) {
+    if (store.get(MAIL_KEY) === '0') els.mailOpt.checked = false;
+    els.mailOpt.addEventListener('change', () => store.set(MAIL_KEY, els.mailOpt.checked ? '1' : '0'));
+  }
   const sp = new URLSearchParams(location.search);
   // ?d= (share link), ?text= / ?url= (Web Share Target)
   const shared = [sp.get('d'), sp.get('text'), sp.get('url'), sp.get('title')].filter(Boolean).join('\n');

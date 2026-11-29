@@ -7,8 +7,8 @@ preview_urls = false
 [observability]
 enabled = true
 
-# 60 checks / minute / client IP
+# 120 requests / minute / client IP (a web + mail check is 2 requests)
 [[ratelimits]]
 name = "RL"
 namespace_id = "5511"
-simple = { limit = 60, period = 60 }
+simple = { limit = 120, period = 60 }

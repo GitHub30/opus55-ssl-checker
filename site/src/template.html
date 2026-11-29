@@ -63,6 +63,7 @@
     <label for="q">{{in.label}}</label>
     <textarea id="q" name="q" rows="5" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="{{in.ph}}"></textarea>
     <p id="detect" class="detect" aria-live="polite">{{in.hint}}</p>
+    <label class="opt"><input type="checkbox" id="mailopt" checked> <span>{{in.mail}}</span></label>
     <div class="btns">
       <button type="submit" id="go" class="btn primary">
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M9.5 3a6.5 6.5 0 015.25 10.33l5.46 5.46-1.42 1.42-5.46-5.46A6.5 6.5 0 119.5 3zm0 2a4.5 4.5 0 100 9 4.5 4.5 0 000-9z"/></svg>
@@ -105,7 +106,7 @@
     <ul id="list" class="list"></ul>
   </section>
 
-  <section class="info" aria-labelledby="how-h">
+  <section class="sect" aria-labelledby="how-h">
     <h2 id="how-h">{{how.h}}</h2>
     <ol class="steps">
       <li>{{how.1}}</li>
@@ -114,7 +115,7 @@
     </ol>
   </section>
 
-  <section class="info" aria-labelledby="chk-h">
+  <section class="sect" aria-labelledby="chk-h">
     <h2 id="chk-h">{{checks.h}}</h2>
     <div class="tablewrap">
     <table>
@@ -130,12 +131,13 @@
         <tr><td>{{checks.trust}}</td><td><code>NET::ERR_CERT_AUTHORITY_INVALID</code></td></tr>
         <tr><td>{{checks.rev}}</td><td><code>NET::ERR_CERT_REVOKED</code></td></tr>
         <tr><td>{{checks.weak}}</td><td><code>NET::ERR_CERT_WEAK_SIGNATURE_ALGORITHM</code> / <code>NET::ERR_CERT_WEAK_KEY</code></td></tr>
+        <tr><td>{{checks.mail}}</td><td>{{checks.mailEffect}}</td></tr>
       </tbody>
     </table>
     </div>
   </section>
 
-  <section class="info faq" aria-labelledby="faq-h">
+  <section class="sect faq" aria-labelledby="faq-h">
     <h2 id="faq-h">{{faq.h}}</h2>
     {{faqHtml}}
   </section>

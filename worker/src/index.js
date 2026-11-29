@@ -1,6 +1,7 @@
 import { connect } from 'cloudflare:sockets';
 import { checkHost } from './check.js';
 import { normalizeTarget } from './target.js';
+import { checkMail } from './mail.js';
 
 const ALLOWED_ORIGINS = [
   /^https:\/\/github30\.github\.io$/i,
@@ -38,12 +39,12 @@ export default {
     if (req.method !== 'GET') return json(req, 405, { error: 'method_not_allowed' });
 
     if (url.pathname === '/' || url.pathname === '/health') {
-      return json(req, 200, { ok: true, service: 'ssl-checker-api', usage: '/check?host=example.com' });
+      return json(req, 200, { ok: true, service: 'ssl-checker-api', usage: ['/check?host=example.com', '/mail?domain=example.com[&selector=s1]'] });
     }
-    if (url.pathname !== '/check') return json(req, 404, { error: 'not_found' });
+    if (url.pathname !== '/check' && url.pathname !== '/mail') return json(req, 404, { error: 'not_found' });
 
-    const target = normalizeTarget(url.searchParams.get('host') || '');
-    if (!target) return json(req, 400, { error: 'invalid_host' });
+    const target = normalizeTarget(url.searchParams.get('host') || url.searchParams.get('domain') || '');
+    if (!target || (url.pathname === '/mail' && target.isIp)) return json(req, 400, { error: 'invalid_host' });
 
     if (env.RL) {
       let ip = req.headers.get('cf-connecting-ip') || 'anon';
@@ -52,6 +53,17 @@ export default {
         const { success } = await env.RL.limit({ key: ip });
         if (!success) return json(req, 429, { error: 'rate_limited' }, { 'retry-after': '60' });
       } catch { /* limiter unavailable: fail open */ }
+    }
+
+    if (url.pathname === '/mail') {
+      // Optional extra DKIM selectors (?selector=a,b), validated as DNS labels.
+      const selectors = (url.searchParams.get('selector') || '').toLowerCase().split(',').map((x) => x.trim())
+        .filter((x) => /^[a-z0-9](?:[a-z0-9_-]{0,62})(?:\.[a-z0-9_-]{1,63}){0,2}$/.test(x)).slice(0, 3);
+      try {
+        return json(req, 200, await checkMail(target.host, { selectors }));
+      } catch (e) {
+        return json(req, 500, { error: 'internal' });
+      }
     }
 
     try {
